@@ -1,4 +1,4 @@
-.PHONY: help up down logs seed test test-local lint migrate fresh
+.PHONY: help up down logs seed test test-local lint migrate fresh loadtest smoke
 
 help:          ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/'
@@ -32,3 +32,17 @@ test-local:    ## Run backend tests with a local Python 3.11+
 lint:          ## Lint backend and frontend
 	docker compose run --rm --no-deps api ruff check app tests scripts alembic
 	cd frontend && npm ci && npx oxlint src
+
+LOADTEST_ARGS ?= --requests 2000 --concurrency 50
+
+loadtest:      ## Load test a second gateway (:8001) against a fake upstream: no credit spent
+	docker compose build api
+	docker compose --profile loadtest up -d api-loadtest
+	docker compose --profile loadtest run --rm loadtest \
+	  python -m loadtest.run --url http://api-loadtest:8000 --create-key loadtest $(LOADTEST_ARGS)
+	docker compose --profile loadtest rm -sf api-loadtest fake-upstream db-loadtest
+
+smoke:         ## A few real requests through the running gateway (spends a little credit)
+	docker compose exec api python -m loadtest.run --url http://localhost:8000 \
+	  --create-key smoke --requests 6 --concurrency 2 --max-tokens 16 \
+	  --model smart-chat,fast-chat --stream-ratio 0.5 --fail-on-errors

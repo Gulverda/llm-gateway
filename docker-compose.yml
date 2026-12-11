@@ -36,5 +36,60 @@ services:
     ports:
       - "5173:80"
 
+  # ---- load test (docker compose --profile loadtest ..., or make loadtest) ----
+  # A second gateway on :8001 wired to a fake upstream and a throwaway database, so a
+  # load test spends no KodikRouter credit and leaves the real usage data alone.
+  fake-upstream:
+    image: llm-gateway-api
+    pull_policy: never
+    profiles: [loadtest]
+    command: uvicorn loadtest.fake_upstream:app --host 0.0.0.0 --port 9000 --log-level warning
+    environment:
+      FAKE_MODEL_LATENCY_MS: >-
+        anthropic/claude-sonnet-5.5=400,mistralai/mistral-medium-3-5=300,
+        openai/gpt-4o-mini=250,google/gemma-3-27b-it=120,qwen/qwen3.5-flash-02-23=180
+      FAKE_MODEL_ERROR_RATE: anthropic/claude-sonnet-5.5=0.1
+
+  db-loadtest:
+    image: postgres:16-alpine
+    profiles: [loadtest]
+    environment:
+      POSTGRES_USER: loadtest
+      POSTGRES_PASSWORD: loadtest
+      POSTGRES_DB: loadtest
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loadtest"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  api-loadtest:
+    image: llm-gateway-api
+    pull_policy: never
+    profiles: [loadtest]
+    environment: &loadtest-env
+      DATABASE_URL: postgresql+asyncpg://loadtest:loadtest@db-loadtest:5432/loadtest
+      KODIKROUTER_BASE_URL: http://fake-upstream:9000/v1
+      KODIKROUTER_API_KEY: fake-upstream-needs-no-key
+      PRICE_SYNC_ON_STARTUP: "false"
+    depends_on:
+      db-loadtest:
+        condition: service_healthy
+      fake-upstream:
+        condition: service_started
+    ports:
+      - "8001:8000"
+
+  loadtest:
+    image: llm-gateway-api
+    pull_policy: never
+    profiles: [loadtest]
+    environment: *loadtest-env
+    depends_on:
+      - api-loadtest
+    command: python -m loadtest.run --url http://api-loadtest:8000 --create-key loadtest
+
 volumes:
   pgdata:
