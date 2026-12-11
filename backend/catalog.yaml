@@ -1,0 +1,41 @@
+# Public model aliases -> ordered deployments.
+# The router tries deployments top to bottom and falls back on retryable errors.
+# Prices are USD per 1M tokens, from KodikRouter's public catalog (GET /v1/catalog/models).
+models:
+  smart-chat:
+    description: Strong general model with cheaper fallbacks
+    deployments:
+      - id: claude-sonnet-4
+        provider: kodikrouter
+        model: anthropic/claude-sonnet-4
+        input_price_per_1m: "3.00"
+        output_price_per_1m: "15.00"
+      - id: mistral-large
+        provider: kodikrouter
+        model: mistralai/mistral-large
+        input_price_per_1m: "2.00"
+        output_price_per_1m: "6.00"
+      - id: gpt-4o-mini
+        provider: kodikrouter
+        model: openai/gpt-4o-mini
+        input_price_per_1m: "0.15"
+        output_price_per_1m: "0.60"
+
+  fast-chat:
+    description: Cheap and fast
+    deployments:
+      - id: gpt-4o-mini
+        provider: kodikrouter
+        model: openai/gpt-4o-mini
+        input_price_per_1m: "0.15"
+        output_price_per_1m: "0.60"
+      - id: gemma-3-27b
+        provider: kodikrouter
+        model: google/gemma-3-27b-it
+        input_price_per_1m: "0.08"
+        output_price_per_1m: "0.45"
+      - id: qwen3.5-flash
+        provider: kodikrouter
+        model: qwen/qwen3.5-flash-02-23
+        input_price_per_1m: "0.065"
+        output_price_per_1m: "0.26"
