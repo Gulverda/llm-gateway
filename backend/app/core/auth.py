@@ -1,7 +1,9 @@
 """Bearer authentication for clients (gateway API keys) and for the admin API."""
 
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from fastapi import Request
 from sqlalchemy import select, update
@@ -28,8 +30,10 @@ def _bearer(request: Request) -> str:
 class Principal:
     """The authenticated client of a /v1 request."""
 
-    key_id: object
+    key_id: uuid.UUID
     key_name: str
+    rpm_limit: int | None = None
+    budget_usd: Decimal | None = None
 
 
 async def require_api_key(
@@ -43,7 +47,8 @@ async def require_api_key(
         update(ApiKey).where(ApiKey.id == key.id).values(last_used_at=datetime.now(UTC))
     )
     await session.commit()
-    return Principal(key_id=key.id, key_name=key.name)
+    return Principal(key_id=key.id, key_name=key.name, rpm_limit=key.rpm_limit,
+                     budget_usd=key.budget_usd)
 
 
 async def require_admin(

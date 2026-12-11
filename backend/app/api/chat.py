@@ -6,7 +6,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.auth import Principal, require_api_key
+from app.db.session import SessionDep
 from app.routing.router import RequestContext, Router
+from app.usage.limits import check_rate_limit, reserve_budget, settle, worst_case_cost
 
 router = APIRouter()
 
@@ -47,6 +49,7 @@ async def chat_completions(
     body: ChatCompletionRequest,
     request: Request,
     principal: Annotated[Principal, Depends(require_api_key)],
+    session: SessionDep,
 ):
     gateway: Router = request.app.state.router
     ctx = RequestContext(
@@ -57,6 +60,18 @@ async def chat_completions(
         stream=body.stream,
         client_wants_usage=bool(body.stream_options and body.stream_options.include_usage),
     )
+
+    # Limits are checked before any upstream call. Order matters: a request rejected
+    # by the rate limit must not hold a budget reservation.
+    await check_rate_limit(session, principal.key_id, principal.rpm_limit)
+    deployments = gateway.alias_deployments(ctx.alias)
+    reserved = await reserve_budget(session, principal.key_id, principal.budget_usd,
+                                    worst_case_cost(deployments, ctx.payload))
+
+    async def _settle(c: RequestContext) -> None:
+        await settle(principal.key_id, reserved, c.cost)
+
+    ctx.on_done = _settle
 
     if not body.stream:
         data, deployment = await gateway.complete(ctx)

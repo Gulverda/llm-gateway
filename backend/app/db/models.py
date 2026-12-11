@@ -35,11 +35,32 @@ class ApiKey(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # Limits (null = unlimited). Spend is settled after each request; reserved_usd holds
+    # the worst-case cost of requests in flight so concurrent requests cannot overshoot.
+    rpm_limit: Mapped[int | None] = mapped_column(Integer)
+    budget_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 10))
+    spent_usd: Mapped[Decimal] = mapped_column(Numeric(20, 10), default=Decimal("0"),
+                                               server_default="0")
+    reserved_usd: Mapped[Decimal] = mapped_column(Numeric(20, 10), default=Decimal("0"),
+                                                  server_default="0")
+
     logs: Mapped[list["RequestLog"]] = relationship(back_populates="api_key")
 
     @property
     def is_active(self) -> bool:
         return self.revoked_at is None
+
+
+class RateWindow(Base):
+    """Requests per key per minute. Incremented with an atomic upsert."""
+
+    __tablename__ = "rate_windows"
+
+    api_key_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("api_keys.id", ondelete="CASCADE"), primary_key=True
+    )
+    window_minute: Mapped[int] = mapped_column(Integer, primary_key=True)  # unix time // 60
+    count: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class AdminToken(Base):

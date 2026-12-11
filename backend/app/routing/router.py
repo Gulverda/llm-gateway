@@ -6,8 +6,9 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from app.core.errors import GatewayError, error_body, error_type_for
@@ -89,6 +90,16 @@ class RequestContext:
     stream: bool
     client_wants_usage: bool = False
     attempts: int = 0
+    cost: Decimal = Decimal("0")  # sum over all attempts, for budget settlement
+    on_done: Callable[["RequestContext"], Awaitable[None]] | None = None
+    _done: bool = False
+
+    async def done(self) -> None:
+        """Run once when the request has fully ended (success, failure or disconnect)."""
+        if not self._done:
+            self._done = True
+            if self.on_done:
+                await self.on_done(self)
 
 
 @dataclass
@@ -117,16 +128,21 @@ class Router:
     def deployments_for(self, alias: str) -> list[Deployment]:
         """The alias's deployments in catalog order, minus those whose circuit is open.
         If every circuit is open, all of them are tried anyway."""
+        all_ = self.alias_deployments(alias)
+        allowed = [d for d in all_ if self.breaker.allow(d.id)]
+        skipped = [d.id for d in all_ if d not in allowed]
+        if skipped:
+            log.info("circuit open, skipping %s", ", ".join(skipped))
+        return allowed or all_
+
+    def alias_deployments(self, alias: str) -> list[Deployment]:
+        """All deployments of an alias; no side effects on the circuit breaker."""
         model = self.catalog.get(alias)
         if model is None:
             raise GatewayError(404, f"The model '{alias}' does not exist. "
                                "See GET /v1/models for the available models.",
                                code="model_not_found", param="model")
-        allowed = [d for d in model.deployments if self.breaker.allow(d.id)]
-        skipped = [d.id for d in model.deployments if d not in allowed]
-        if skipped:
-            log.info("circuit open, skipping %s", ", ".join(skipped))
-        return allowed or model.deployments
+        return model.deployments
 
     def _verdict(self, d: Deployment, exc: UpstreamError | None) -> None:
         if exc is None:
@@ -136,9 +152,14 @@ class Router:
         else:
             self.breaker.release_probe(d.id)
 
+    @staticmethod
+    async def _record(ctx: RequestContext, attempt: Attempt) -> None:
+        ctx.cost += attempt.cost
+        await record(attempt)
+
     async def _record_failure(self, ctx: RequestContext, d: Deployment, exc: UpstreamError,
                               started: float, final: bool) -> None:
-        await record(Attempt(
+        await self._record(ctx, Attempt(
             request_id=ctx.request_id, api_key_id=ctx.api_key_id, model_alias=ctx.alias,
             deployment=d, attempt=ctx.attempts, stream=ctx.stream,
             status_code=exc.effective_status, latency_ms=_ms_since(started), is_final=final,
@@ -148,6 +169,12 @@ class Router:
     # ---- non-streamed -------------------------------------------------------------
 
     async def complete(self, ctx: RequestContext) -> tuple[dict[str, Any], Deployment]:
+        try:
+            return await self._complete(ctx)
+        finally:
+            await ctx.done()
+
+    async def _complete(self, ctx: RequestContext) -> tuple[dict[str, Any], Deployment]:
         deployments = self.deployments_for(ctx.alias)
         last: tuple[UpstreamError, Deployment] | None = None
         for i, d in enumerate(deployments):
@@ -179,7 +206,7 @@ class Router:
                 )
                 usage = (estimate_tokens(messages_text(ctx.payload["messages"])),
                          estimate_tokens(text))
-            await record(Attempt(
+            await self._record(ctx, Attempt(
                 request_id=ctx.request_id, api_key_id=ctx.api_key_id, model_alias=ctx.alias,
                 deployment=d, attempt=ctx.attempts, stream=False, status_code=200,
                 latency_ms=_ms_since(started), input_tokens=usage[0], output_tokens=usage[1],
@@ -193,6 +220,13 @@ class Router:
     # ---- streamed -----------------------------------------------------------------
 
     async def open_stream(self, ctx: RequestContext) -> OpenedStream:
+        try:
+            return await self._open_stream(ctx)
+        except BaseException:
+            await ctx.done()  # nothing will be relayed, so the request ends here
+            raise
+
+    async def _open_stream(self, ctx: RequestContext) -> OpenedStream:
         """Open a stream on the first deployment that produces a first event.
 
         Nothing has reached the client until this returns, so an error here,
@@ -307,7 +341,8 @@ class Router:
             # Close upstream and record in a task that survives client cancellation.
             async def _finish() -> None:
                 await opened.stream.aclose()
-                await record(attempt)
+                await self._record(ctx, attempt)
+                await ctx.done()
             task = _keep(_finish())
             try:
                 await asyncio.shield(task)
