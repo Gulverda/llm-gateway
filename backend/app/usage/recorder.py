@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 
+from app.core import metrics
 from app.db.models import RequestLog
 from app.db.session import get_sessionmaker
 from app.routing.catalog import Deployment
@@ -40,6 +41,7 @@ class Attempt:
 
 
 async def record(attempt: Attempt) -> None:
+    metrics.observe_attempt(attempt)
     d = attempt.deployment
     row = RequestLog(
         request_id=attempt.request_id,

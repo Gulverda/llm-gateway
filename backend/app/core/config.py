@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     kodikrouter_base_url: str = "https://api.kodikrouter.ru/v1"
 
     admin_token: SecretStr = SecretStr("")
+    # If set, GET /metrics needs "Authorization: Bearer <token>"; empty leaves it open
+    # (scraped from inside the deployment's network).
+    metrics_token: SecretStr = SecretStr("")
 
     catalog_path: str = "catalog.yaml"
     upstream_timeout_seconds: float = 60.0

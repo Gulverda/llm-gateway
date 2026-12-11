@@ -6,6 +6,8 @@ import time
 import uuid
 from contextvars import ContextVar
 
+from app.core import metrics
+
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 
@@ -59,6 +61,7 @@ class RequestIdMiddleware:
         token = request_id_var.set(rid)
         started = time.perf_counter()
         status = 500
+        metrics.HTTP_IN_FLIGHT.inc()
 
         async def send_wrapper(message):
             nonlocal status
@@ -73,6 +76,13 @@ class RequestIdMiddleware:
         try:
             await self.app(scope, receive, send_wrapper)
         finally:
+            metrics.HTTP_IN_FLIGHT.dec()
+            elapsed = time.perf_counter() - started
+            # the route template, not the raw path, keeps label values few
+            route = getattr(scope.get("route"), "path", None) or "unmatched"
+            method = scope.get("method", "")
+            metrics.HTTP_REQUESTS.labels(method, route, str(status)).inc()
+            metrics.HTTP_DURATION.labels(method, route).observe(elapsed)
             if scope.get("path") != "/healthz":
                 self.log.info("%s %s %s", scope.get("method"), scope.get("path"), status,
                               extra={"method": scope.get("method"), "path": scope.get("path"),

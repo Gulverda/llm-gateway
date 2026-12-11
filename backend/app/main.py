@@ -1,13 +1,15 @@
 import logging
+import secrets
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import chat, faults, keys, models, usage
+from app.core import metrics
 from app.core.config import Settings, get_settings
-from app.core.errors import install_error_handlers
+from app.core.errors import GatewayError, install_error_handlers
 from app.core.logging import RequestIdMiddleware, configure_logging
 from app.db.session import dispose_engine, init_engine
 from app.providers.openai_compatible import OpenAICompatibleProvider
@@ -72,6 +74,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict:
         return {"status": "ok"}
+
+    @app.get("/metrics", include_in_schema=False)
+    async def prometheus_metrics(request: Request) -> Response:
+        token = settings.metrics_token.get_secret_value()
+        if token:
+            given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            if not secrets.compare_digest(given, token):
+                raise GatewayError(401, "Missing or wrong metrics token.",
+                                   code="invalid_metrics_token")
+        body, content_type = metrics.render(app.state.router)
+        return Response(body, media_type=content_type)
 
     app.include_router(models.router)
     app.include_router(chat.router)
