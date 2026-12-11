@@ -13,7 +13,7 @@ by changing only `base_url` and `api_key` (see `backend/tests/test_openai_sdk.py
 Requirements: Docker with Compose v2.24+.
 
 ```bash
-cp .env.example .env          # then put your KodikRouter key in KODIKROUTER_API_KEY
+cp .env.example .env          # then set KODIKROUTER_API_KEY and POSTGRES_PASSWORD
 docker compose up --build     # or: make up
 ```
 
@@ -22,6 +22,7 @@ docker compose up --build     # or: make up
 | Gateway API | http://localhost:8000 (OpenAPI docs at `/docs`) |
 | Console | http://localhost:5173 |
 | Postgres | inside compose, volume `pgdata` |
+| Prometheus metrics | http://localhost:8000/metrics |
 
 On first start the API runs the migrations and the seed script, which prints an
 **admin token** and a **demo API key** once:
@@ -80,7 +81,7 @@ flowchart TB
   console -. "playground: gateway key" .-> pub
   subgraph gw["FastAPI gateway"]
     pub["Public API /v1<br/>chat/completions, models"] --> limits["Rate limit + budget<br/>(atomic, per key)"]
-    limits --> router["Router<br/>catalog order, fallback,<br/>circuit breaker, cache"]
+    limits --> router["Router<br/>routing strategy, fallback,<br/>circuit breaker, cache"]
     adm["Admin API<br/>keys, usage, faults, catalog"] --> faults["Fault injection"]
     faults --> router
     router --> prov["Provider adapter<br/>(OpenAI-compatible, httpx)"]
@@ -94,13 +95,15 @@ flowchart TB
 ```
 backend/
   app/api/          HTTP layer: chat, models, keys, usage, faults/catalog
-  app/core/         settings, auth, OpenAI-format errors, JSON logging
+  app/core/         settings, auth, OpenAI-format errors, JSON logging, Prometheus metrics
   app/providers/    Provider protocol + OpenAI-compatible provider (KodikRouter)
-  app/routing/      catalog loader, router, fallback, circuit breaker, faults, cache, price sync
+  app/routing/      catalog loader, router, routing strategies, fallback, circuit breaker,
+                    faults, cache, price sync
   app/usage/        cost (Decimal), usage recorder, limits, aggregations
   alembic/          migrations
-  catalog.yaml      public aliases -> ordered deployments with prices
+  catalog.yaml      public aliases -> deployments with prices and a routing strategy
   scripts/seed.py   admin token + demo key
+  loadtest/         fake upstream + load/smoke test runner
 frontend/           Vite + React + TypeScript console
 ```
 
@@ -109,16 +112,50 @@ frontend/           Vite + React + TypeScript console
 1. `require_api_key` hashes the bearer key and looks it up (SHA-256, never stored in
    plain text). `last_used_at` is updated.
 2. Rate limit and budget are checked before any upstream call (see below).
-3. The router takes the alias's deployments in catalog order, minus those whose circuit
-   is open, and calls each through its provider until one succeeds.
-4. **Fallback** happens on a timeout, a connection error, or HTTP 429/502/503/504, and
-   only while nothing has been sent to the client. 400/401/402/403/404 are never retried.
+3. The router orders the alias's deployments by its routing strategy (see below), drops
+   those whose circuit is open, and calls each through its provider until one succeeds.
+4. **Fallback** happens on a timeout, a connection error, HTTP 429/502/503/504, or an
+   upstream answer that the model is no longer served (KodikRouter sends that as a 400
+   "no longer available ... no provider serves this model"), and only while nothing has
+   been sent to the client. Other 400/401/402/403/404 are never retried. If every
+   deployment's model is gone, the client gets 502 `model_unavailable`.
    KodikRouter's own `models`, `route` and `kodikrouter/auto` are not used; `models`,
    `route` and `provider` are stripped from client payloads.
 5. Every attempt, failed or not, is one row in `request_logs` with key, alias,
    deployment, tokens from the upstream `usage` object, cost, latency, status and error.
    Attempts of one request share a `request_id`; the one the client saw has `is_final`.
-6. The response carries `X-Gateway-Deployment` and `X-Request-ID`.
+6. The response carries `X-Gateway-Deployment`, `X-Gateway-Routing` and `X-Request-ID`.
+
+### Routing strategies
+
+Each alias in `catalog.yaml` has a `routing` strategy that orders its deployments for
+every request. The rest of the order is still the fallback chain.
+
+| Strategy | Order |
+| --- | --- |
+| `priority` (default, `smart-chat`) | catalog order |
+| `cheapest` | lowest estimated cost of this request first: prompt estimate at the input price plus `max_tokens` (or 512) at the output price, so a long prompt favours cheap input |
+| `lowest_latency` (`fast-chat`) | lowest moving average (EWMA) of recent successful calls first; streams are ranked by time to first event, plain calls by total time; a deployment with no measurement yet goes first so each gets measured |
+
+A client can override the strategy per request with the header
+`X-Gateway-Routing: cheapest` (or `priority`, `lowest_latency`); an unknown value is a
+400. `/admin/catalog` shows each alias's strategy and each deployment's latency average.
+
+### Metrics
+
+`GET /metrics` serves Prometheus text format (set `METRICS_TOKEN` to require a bearer
+token). Main series:
+
+| Metric | Labels |
+| --- | --- |
+| `gateway_http_requests_total`, `gateway_http_request_duration_seconds`, `gateway_http_requests_in_flight` | method, route template, status |
+| `gateway_upstream_attempts_total` | alias, deployment, outcome (`success`, `fallback`, `error`, `cache`), status |
+| `gateway_upstream_latency_seconds` | deployment, stream |
+| `gateway_tokens_total`, `gateway_cost_usd_total` | alias, deployment (and direction for tokens) |
+| `gateway_circuit_open`, `gateway_deployment_latency_ewma_seconds` | deployment |
+
+Attempts are counted where they are written to `request_logs`, so the metrics and the
+usage dashboard agree.
 
 ### Streaming
 
@@ -146,7 +183,7 @@ Admin, authenticated with an admin token:
 | GET | `/admin/usage` | totals + series; `start`, `end` (UTC days, inclusive), `key_id`, `model`, `group_by=day\|model\|key`; per-deployment error rates |
 | GET | `/admin/requests` | recent requests; `status=success\|error\|<code>`, `key_id`, `model`, `request_id`, `attempts=true` to include fallback attempts |
 | GET / PUT / DELETE | `/admin/faults[/{deployment}]` | fault injection: `{"status": 503}` or `{"timeout": true}`, optional `remaining` |
-| GET | `/admin/catalog` | aliases, deployments, prices, faults and circuit state |
+| GET | `/admin/catalog` | aliases, routing strategy, deployments, prices, faults, circuit state and latency averages |
 | POST | `/admin/catalog/sync-prices` | reload prices from KodikRouter's public catalog |
 
 Errors always use the OpenAI shape `{"error": {"message", "type", "param", "code"}}`.
@@ -213,6 +250,9 @@ written in a task that outlives the cancelled request.
 | Token estimation | when the upstream sends no usage, ~4 chars/token, marked `usage_estimated` |
 | Tool calling | `tools`, `tool_choice`, `tool_calls` and `tool` messages pass through |
 | Operations | JSON logs with a request ID on every line, `X-Request-ID` on every response, GitHub Actions CI |
+| Routing strategies | `routing/strategy.py`: priority, cheapest, lowest latency, per alias or per request (above) |
+| Prometheus metrics | `core/metrics.py`, `GET /metrics` (above) |
+| Load test | `loadtest/`, `make loadtest` (below) |
 
 **Rate limits and budgets under concurrency.** Requests per minute use one atomic
 `INSERT ... ON CONFLICT DO UPDATE ... RETURNING count` per key and minute, so the
@@ -224,12 +264,61 @@ real cost is added to `spent_usd`. Tests fire concurrent requests: 12 at a 5/min
 give exactly 5 successes, and 6 slow requests against a cap that fits 3 reservations give
 exactly 3. The same 5-of-12 result was checked against Postgres.
 
+## Load test
+
+```bash
+make loadtest                                              # 2000 requests, 50 at a time
+make loadtest LOADTEST_ARGS="--requests 6000 --concurrency 200"
+make smoke                                                 # 6 real requests, see below
+```
+
+**The load test runs against a local fake upstream, not KodikRouter**, because what it
+measures is the gateway itself (its overhead, routing, fallback and limits under
+concurrency), and a few thousand real completions would spend credit and mostly measure
+the model providers' speed. `make loadtest` starts a second gateway on :8001 with its own
+throwaway Postgres, wired to `loadtest/fake_upstream.py`: an OpenAI-compatible server
+with a set latency per model (claude 400 ms, mistral 300, gpt-4o-mini 250, qwen 180,
+gemma 120, ±20%), streaming, usage, and 10% 503s on the first `smart-chat` deployment.
+Real usage data and credit are untouched. The runner (`loadtest/run.py`) mixes the two
+aliases, 30% streamed, and reads the gateway's overhead from `/metrics` (time in the
+gateway minus time waiting on the upstream).
+
+Results on a laptop (Apple Silicon, Docker Desktop, one uvicorn process):
+
+| Concurrency | Throughput | Plain p50 / p99 | Stream TTFT p50 / p99 | Gateway overhead | Errors |
+| --- | --- | --- | --- | --- | --- |
+| 50 | 153 req/s | 328 / 520 ms | 324 / 481 ms | 9 ms | 0 of 2000 |
+| 200, before pool tuning | 201 req/s | 631 / 6096 ms | 456 / 5789 ms | 272 ms | 0 of 6000 |
+| 200 | 325 req/s | 538 / 1064 ms | 398 / 800 ms | 272 ms | 0 of 6000 |
+
+What it showed:
+
+- At 50 concurrent requests the gateway adds about 9 ms; throughput is close to the
+  ceiling the fake latencies allow.
+- `fast-chat` (`lowest_latency`) sent about 95% of its traffic to gemma, the fastest
+  fake model, after one call to each deployment. Every injected 503 on claude fell back
+  to mistral, and no client saw an error.
+- At 200 concurrent requests the default SQLAlchemy pool (5 + 10 connections) and
+  httpx's 100-connection limit queued requests: p99 was 6 s. They are now settings
+  (`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `UPSTREAM_MAX_CONNECTIONS`) with larger defaults,
+  which gave 1.6x the throughput and a 6x lower p99. The rest is one Python process's
+  CPU (each request does a few small DB writes); more throughput means more API
+  replicas, which needs the in-memory state below moved to Redis.
+
+`make smoke` is the check against real models: 6 requests (half streamed, `max_tokens`
+16) through the running gateway on `smart-chat` and `fast-chat`, with a temporary key
+that is revoked afterwards. It fails if any request fails. On 2026-12-11 all 6 succeeded
+(claude-sonnet-5.5, gpt-4o-mini, gemma), with 16 ms of gateway overhead; one
+non-streamed gpt-4o-mini call took 40 s at KodikRouter for 5 tokens, which is the kind
+of outlier `lowest_latency` routing and the upstream timeout are there for.
+
 ## Not done, and known limitations
 
-- **Routing strategies** (cheapest, lowest latency, weighted), a **second provider**,
-  Prometheus metrics and a load test are not implemented. A second OpenAI-compatible
-  provider is one entry in `providers` in `app/main.py` plus deployments in the catalog.
-- In-memory state (faults, breaker, cache) is per process and resets on restart.
+- A **second provider** and weighted routing are not implemented. A second
+  OpenAI-compatible provider is one entry in `providers` in `app/main.py` plus
+  deployments in the catalog.
+- In-memory state (faults, breaker, cache, latency averages) is per process and resets
+  on restart.
 - The rate-limit window is a fixed minute, not sliding; rejected requests also count.
 - Price sync updates prices in memory only; `catalog.yaml` is not rewritten.
 - A budget reservation assumes 1024 output tokens when `max_tokens` is missing; a longer
@@ -241,21 +330,24 @@ exactly 3. The same 5-of-12 result was checked against Postgres.
 
 ## Next steps
 
-Redis for shared breaker/fault/cache/rate state, routing strategies per alias, a
-Prometheus `/metrics` endpoint, a k6 load test with results here, tiktoken for estimates,
-and editing limits from the console.
+Redis for shared breaker/fault/cache/latency state so the API can run as several
+replicas, a Grafana dashboard over `/metrics`, tiktoken for estimates, and editing limits
+and choosing the routing strategy from the console.
 
 ## Configuration
 
 All settings are environment variables; see [`.env.example`](.env.example). Notable ones:
-`KODIKROUTER_API_KEY` (never committed), `ADMIN_TOKEN` (optional extra admin token),
-`UPSTREAM_TIMEOUT_SECONDS`, `CIRCUIT_BREAKER_*`, `PRICE_SYNC_ON_STARTUP`, `CACHE_*`,
+`KODIKROUTER_API_KEY` (never committed), `POSTGRES_PASSWORD` (required by compose; no
+default is committed), `ADMIN_TOKEN` (optional extra admin token), `METRICS_TOKEN`,
+`UPSTREAM_TIMEOUT_SECONDS`, `UPSTREAM_MAX_CONNECTIONS`, `DB_POOL_SIZE`,
+`DB_MAX_OVERFLOW`, `CIRCUIT_BREAKER_*`, `PRICE_SYNC_ON_STARTUP`, `CACHE_*`,
 `PUBLIC_API_URL` (where the browser reaches the API).
 
 ## Notable libraries
 
 - **FastAPI + Pydantic v2** for the API and request validation.
 - **httpx** (async) for upstream calls and streaming; **respx** mocks it in tests.
+- **prometheus-client** for `/metrics`.
 - **SQLAlchemy 2 (async) + asyncpg + Alembic** for Postgres and migrations;
   **aiosqlite** for tests.
 - **TanStack Query** for server state in the console, **Recharts** for the chart,
