@@ -1,0 +1,33 @@
+from functools import lru_cache
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime settings, read from environment variables (and .env in development)."""
+
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
+
+    database_url: str = "sqlite+aiosqlite:///./gateway.db"
+
+    kodikrouter_api_key: SecretStr = SecretStr("")
+    kodikrouter_base_url: str = "https://api.kodikrouter.ru/v1"
+
+    admin_token: SecretStr = SecretStr("")
+
+    catalog_path: str = "catalog.yaml"
+    upstream_timeout_seconds: float = 60.0
+    upstream_connect_timeout_seconds: float = 10.0
+
+    # Comma-separated list of origins allowed to call the API from a browser.
+    cors_origins: str = "http://localhost:5173"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
