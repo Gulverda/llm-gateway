@@ -1,13 +1,17 @@
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import keys, models
+from app.api import chat, faults, keys, models
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.db.session import dispose_engine, init_engine
+from app.providers.openai_compatible import OpenAICompatibleProvider
 from app.routing.catalog import load_catalog
+from app.routing.faults import FaultRegistry
+from app.routing.router import Router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -17,11 +21,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         init_engine(settings.database_url)
         yield
+        await app.state.http.aclose()
         await dispose_engine()
 
     app = FastAPI(title="LLM Gateway", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.catalog = load_catalog(settings.catalog_path)
+    app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(
+        settings.upstream_timeout_seconds, connect=settings.upstream_connect_timeout_seconds,
+    ))
+    providers = {
+        # Any OpenAI-compatible upstream can be added here without touching the router.
+        "kodikrouter": OpenAICompatibleProvider(
+            "kodikrouter", settings.kodikrouter_base_url,
+            settings.kodikrouter_api_key.get_secret_value(), app.state.http,
+        ),
+    }
+    app.state.router = Router(app.state.catalog, providers,
+                              FaultRegistry(settings.fault_timeout_delay_seconds))
 
     app.add_middleware(
         CORSMiddleware,
@@ -38,7 +55,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(models.router)
+    app.include_router(chat.router)
     app.include_router(keys.router)
+    app.include_router(faults.router)
     return app
 
 

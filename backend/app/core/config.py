@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     catalog_path: str = "catalog.yaml"
     upstream_timeout_seconds: float = 60.0
     upstream_connect_timeout_seconds: float = 10.0
+    # How long an injected timeout fault waits before failing (to look like a real one).
+    fault_timeout_delay_seconds: float = 2.0
 
     # Comma-separated list of origins allowed to call the API from a browser.
     cors_origins: str = "http://localhost:5173"

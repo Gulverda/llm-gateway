@@ -1,0 +1,77 @@
+import uuid
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.auth import Principal, require_api_key
+from app.routing.router import RequestContext, Router
+
+router = APIRouter()
+
+# Upstream routing knobs the gateway must not hand to KodikRouter: fallback is ours.
+_STRIPPED = {"models", "route", "provider"}
+
+
+class Message(BaseModel):
+    model_config = ConfigDict(extra="allow")  # tool_calls, name, tool_call_id pass through
+
+    role: Literal["system", "user", "assistant", "tool", "developer"]
+    content: str | list[dict[str, Any]] | None = None
+
+
+class StreamOptions(BaseModel):
+    include_usage: bool = False
+
+
+class ChatCompletionRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    model: str = Field(min_length=1)
+    messages: list[Message] = Field(min_length=1)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_tokens: int | None = Field(default=None, gt=0)
+    stream: bool = False
+    stream_options: StreamOptions | None = None
+
+    def upstream_payload(self) -> dict[str, Any]:
+        body = self.model_dump(exclude_none=True, exclude={"model", "stream", "stream_options"})
+        for key in _STRIPPED:
+            body.pop(key, None)
+        return body
+
+
+@router.post("/v1/chat/completions")
+async def chat_completions(
+    body: ChatCompletionRequest,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_api_key)],
+):
+    gateway: Router = request.app.state.router
+    ctx = RequestContext(
+        request_id=f"req_{uuid.uuid4().hex}",
+        api_key_id=principal.key_id,
+        alias=body.model,
+        payload=body.upstream_payload(),
+        stream=body.stream,
+        client_wants_usage=bool(body.stream_options and body.stream_options.include_usage),
+    )
+
+    if not body.stream:
+        data, deployment = await gateway.complete(ctx)
+        return JSONResponse(data, headers={
+            "X-Gateway-Deployment": deployment.id, "X-Request-ID": ctx.request_id,
+        })
+
+    opened = await gateway.open_stream(ctx)
+    return StreamingResponse(
+        gateway.relay(opened),
+        media_type="text/event-stream",
+        headers={
+            "X-Gateway-Deployment": opened.deployment.id,
+            "X-Request-ID": ctx.request_id,
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
