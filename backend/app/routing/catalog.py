@@ -1,10 +1,24 @@
 """Model catalog: public alias -> ordered list of deployments, loaded from YAML."""
 
 from decimal import Decimal
+from enum import StrEnum
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
+
+
+class Strategy(StrEnum):
+    """Routing strategy of an alias (see app.routing.strategy)."""
+
+    PRIORITY = "priority"
+    CHEAPEST = "cheapest"
+    LOWEST_LATENCY = "lowest_latency"
+
+    @classmethod
+    def parse(cls, value: str) -> "Strategy":
+        """Accept "lowest-latency" as well as "lowest_latency"."""
+        return cls(value.strip().lower().replace("-", "_"))
 
 
 class Deployment(BaseModel):
@@ -24,7 +38,14 @@ class Deployment(BaseModel):
 class ModelAlias(BaseModel):
     alias: str
     description: str = ""
+    # How deployments are ordered for each request: priority, cheapest or lowest_latency.
+    routing: Strategy = Strategy.PRIORITY
     deployments: list[Deployment] = Field(min_length=1)
+
+    @field_validator("routing", mode="before")
+    @classmethod
+    def _strategy(cls, v: object) -> Strategy:
+        return Strategy.parse(str(v))
 
 
 class Catalog(BaseModel):

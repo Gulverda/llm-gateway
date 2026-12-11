@@ -1,11 +1,17 @@
-# Public model aliases -> ordered deployments.
-# The router tries deployments top to bottom and falls back on retryable errors.
+# Public model aliases -> deployments.
+# routing decides the order deployments are tried in for each request:
+#   priority (default): top to bottom
+#   cheapest:           lowest estimated cost for the request first
+#   lowest_latency:     fastest recent successful calls first (unmeasured ones first)
+# The router falls back down that order on retryable errors. A client can override
+# the strategy per request with the X-Gateway-Routing header.
 # Prices are USD per 1M tokens, from KodikRouter's public catalog (GET /v1/catalog/models).
 # The catalog also lists retired models, so every model here was checked with a real
 # completion (2026-12-11); anthropic/claude-sonnet-4 and mistralai/mistral-large are gone.
 models:
   smart-chat:
     description: Strong general model with cheaper fallbacks
+    routing: priority
     deployments:
       - id: claude-sonnet-5.5
         provider: kodikrouter
@@ -24,7 +30,8 @@ models:
         output_price_per_1m: "0.60"
 
   fast-chat:
-    description: Cheap and fast
+    description: Cheap and fast; routes to whichever model answers quickest
+    routing: lowest_latency
     deployments:
       - id: gpt-4o-mini
         provider: kodikrouter

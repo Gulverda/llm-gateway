@@ -17,6 +17,7 @@ async def list_models(request: Request) -> dict:
                 "created": 0,
                 "owned_by": "llm-gateway",
                 "description": m.description,
+                "routing": m.routing.value,
                 "deployments": [d.id for d in m.deployments],
             }
             for m in catalog.aliases()

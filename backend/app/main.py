@@ -63,7 +63,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Gateway-Deployment", "X-Gateway-Cache", "X-Request-ID"],
+        expose_headers=["X-Gateway-Deployment", "X-Gateway-Cache", "X-Gateway-Routing",
+                        "X-Request-ID"],
     )
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)

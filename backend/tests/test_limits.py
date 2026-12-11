@@ -10,6 +10,8 @@ from tests.upstream import UPSTREAM, completion
 
 BODY = {"model": "fast-chat", "max_tokens": 100,
         "messages": [{"role": "user", "content": "Hi"}]}
+# fast-chat routes by latency; the budget arithmetic below assumes gpt-4o-mini answers.
+PRIORITY = {"X-Gateway-Routing": "priority"}
 
 
 async def make_key(**limits) -> tuple[str, str]:
@@ -51,7 +53,7 @@ async def test_budget_holds_under_concurrency_and_settles_real_cost(app, client)
 
     respx.post(UPSTREAM).mock(side_effect=slow_upstream)
     key_id, secret = await make_key(budget_usd=Decimal("0.0002"))
-    auth = {"Authorization": f"Bearer {secret}"}
+    auth = {"Authorization": f"Bearer {secret}", **PRIORITY}
 
     wave = await asyncio.gather(*[
         client.post("/v1/chat/completions", json=BODY, headers=auth) for _ in range(6)
@@ -73,7 +75,7 @@ async def test_budget_holds_under_concurrency_and_settles_real_cost(app, client)
 async def test_budget_blocks_once_spent(app, client):
     respx.post(UPSTREAM).mock(return_value=completion(usage=(10, 20)))
     key_id, secret = await make_key(budget_usd=Decimal("0.0001"))
-    auth = {"Authorization": f"Bearer {secret}"}
+    auth = {"Authorization": f"Bearer {secret}", **PRIORITY}
     assert (await client.post("/v1/chat/completions", json=BODY, headers=auth)).status_code == 200
     # spent 0.0000135, worst case of the next is 0.00006015 -> still fits
     assert (await client.post("/v1/chat/completions", json=BODY, headers=auth)).status_code == 200

@@ -5,12 +5,29 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.auth import Principal, require_api_key
+from app.core.errors import GatewayError
 from app.core.logging import new_request_id
 from app.db.session import SessionDep
+from app.routing.catalog import Strategy
 from app.routing.router import RequestContext, Router
 from app.usage.limits import check_rate_limit, reserve_budget, settle, worst_case_cost
 
 router = APIRouter()
+
+# Optional per-request override of the alias's routing strategy.
+ROUTING_HEADER = "X-Gateway-Routing"
+
+
+def _strategy_override(request: Request) -> Strategy | None:
+    raw = request.headers.get(ROUTING_HEADER)
+    if not raw:
+        return None
+    try:
+        return Strategy.parse(raw)
+    except ValueError:
+        allowed = ", ".join(s.value for s in Strategy)
+        raise GatewayError(400, f"Unknown routing strategy '{raw}'. Use one of: {allowed}.",
+                           code="invalid_routing", param=ROUTING_HEADER) from None
 
 # Upstream routing knobs the gateway must not hand to KodikRouter: fallback is ours.
 _STRIPPED = {"models", "route", "provider"}
@@ -59,12 +76,14 @@ async def chat_completions(
         payload=body.upstream_payload(),
         stream=body.stream,
         client_wants_usage=bool(body.stream_options and body.stream_options.include_usage),
+        strategy=_strategy_override(request),
     )
 
     # Limits are checked before any upstream call. Order matters: a request rejected
     # by the rate limit must not hold a budget reservation.
     await check_rate_limit(session, principal.key_id, principal.rpm_limit)
     deployments = gateway.alias_deployments(ctx.alias)
+    routing = gateway.strategy_for(ctx).value
     reserved = await reserve_budget(session, principal.key_id, principal.budget_usd,
                                     worst_case_cost(deployments, ctx.payload))
 
@@ -78,6 +97,7 @@ async def chat_completions(
         return JSONResponse(data, headers={
             "X-Gateway-Deployment": deployment.id, "X-Request-ID": ctx.request_id,
             "X-Gateway-Cache": "hit" if ctx.cache_hit else "miss",
+            ROUTING_HEADER: routing,
         })
 
     opened = await gateway.open_stream(ctx)
@@ -87,6 +107,7 @@ async def chat_completions(
         headers={
             "X-Gateway-Deployment": opened.deployment.id,
             "X-Request-ID": ctx.request_id,
+            ROUTING_HEADER: routing,
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
         },

@@ -1,5 +1,6 @@
-"""The router: tries an alias's deployments in catalog order and falls back on
-retryable errors, as long as nothing has been sent to the client yet."""
+"""The router: orders an alias's deployments by its routing strategy, tries them in
+that order and falls back on retryable errors, as long as nothing has been sent to
+the client yet."""
 
 import asyncio
 import json
@@ -15,8 +16,9 @@ from app.core.errors import GatewayError, error_body, error_type_for
 from app.providers.base import Provider, UpstreamError, UpstreamStream
 from app.routing.breaker import CircuitBreaker
 from app.routing.cache import ResponseCache
-from app.routing.catalog import Catalog, Deployment
+from app.routing.catalog import Catalog, Deployment, Strategy
 from app.routing.faults import FaultRegistry
+from app.routing.strategy import LatencyTracker, order
 from app.usage.recorder import Attempt, record
 from app.usage.tokens import estimate_tokens, messages_text, usage_from
 
@@ -94,6 +96,7 @@ class RequestContext:
     payload: dict[str, Any]
     stream: bool
     client_wants_usage: bool = False
+    strategy: Strategy | None = None  # per-request override of the alias's routing
     attempts: int = 0
     cost: Decimal = Decimal("0")  # sum over all attempts, for budget settlement
     cache_hit: bool = False
@@ -129,14 +132,22 @@ class Router:
         self.providers = providers
         self.faults = faults
         self.breaker = breaker or CircuitBreaker()
+        self.latency = LatencyTracker()
         missing = {d.provider for m in catalog.aliases() for d in m.deployments} - set(providers)
         if missing:
             raise ValueError(f"catalog uses unknown providers: {sorted(missing)}")
 
-    def deployments_for(self, alias: str) -> list[Deployment]:
-        """The alias's deployments in catalog order, minus those whose circuit is open.
+    def strategy_for(self, ctx: RequestContext) -> Strategy:
+        if ctx.strategy is not None:
+            return ctx.strategy
+        model = self.catalog.get(ctx.alias)
+        return model.routing if model else Strategy.PRIORITY
+
+    def deployments_for(self, ctx: RequestContext) -> list[Deployment]:
+        """The alias's deployments in routing order, minus those whose circuit is open.
         If every circuit is open, all of them are tried anyway."""
-        all_ = self.alias_deployments(alias)
+        all_ = order(self.alias_deployments(ctx.alias), self.strategy_for(ctx), ctx.payload,
+                     ctx.stream, self.latency)
         allowed = [d for d in all_ if self.breaker.allow(d.id)]
         skipped = [d.id for d in all_ if d not in allowed]
         if skipped:
@@ -206,7 +217,7 @@ class Router:
         return body, d
 
     async def _call(self, ctx: RequestContext) -> tuple[dict[str, Any], Deployment]:
-        deployments = self.deployments_for(ctx.alias)
+        deployments = self.deployments_for(ctx)
         last: tuple[UpstreamError, Deployment] | None = None
         for i, d in enumerate(deployments):
             ctx.attempts += 1
@@ -228,6 +239,7 @@ class Router:
                 continue
 
             self._verdict(d, None)
+            self.latency.observe(d.id, False, _ms_since(started))
             usage = usage_from(body)
             estimated = usage is None
             if usage is None:
@@ -263,7 +275,7 @@ class Router:
         Nothing has reached the client until this returns, so an error here,
         including an error event as the very first SSE event, still falls back.
         """
-        deployments = self.deployments_for(ctx.alias)
+        deployments = self.deployments_for(ctx)
         last: tuple[UpstreamError, Deployment] | None = None
         for i, d in enumerate(deployments):
             ctx.attempts += 1
@@ -295,6 +307,7 @@ class Router:
                 last = (exc, d)
                 continue
             self._verdict(d, None)
+            self.latency.observe(d.id, True, _ms_since(started))
             return OpenedStream(ctx=ctx, deployment=d, stream=stream, events=events,
                                 first=first, started=started, attempt=ctx.attempts)
 
