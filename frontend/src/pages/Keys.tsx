@@ -3,12 +3,14 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, CopyButton, EmptyState, ErrorState, Input, Spinner, Table, Td } from '../components/ui'
 import { type ApiKey, type CreatedKey, request, storage } from '../lib/api'
-import { dateTime, relative } from '../lib/format'
+import { dateTime, relative, usd } from '../lib/format'
 
 export default function KeysPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const [name, setName] = useState('')
+  const [rpm, setRpm] = useState('')
+  const [budget, setBudget] = useState('')
   const [created, setCreated] = useState<CreatedKey | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
 
@@ -19,10 +21,19 @@ export default function KeysPage() {
 
   const create = useMutation({
     mutationFn: (n: string) =>
-      request<CreatedKey>('/admin/keys', { method: 'POST', body: JSON.stringify({ name: n }) }),
+      request<CreatedKey>('/admin/keys', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: n,
+          rpm_limit: rpm ? Number(rpm) : null,
+          budget_usd: budget ? budget : null,
+        }),
+      }),
     onSuccess: (k) => {
       setCreated(k)
       setName('')
+      setRpm('')
+      setBudget('')
       qc.invalidateQueries({ queryKey: ['keys'] })
     },
   })
@@ -51,6 +62,25 @@ export default function KeysPage() {
             maxLength={200}
             onChange={(e) => setName(e.target.value)}
             aria-label="Key name"
+          />
+          <Input
+            className="sm:w-36"
+            type="number"
+            min={1}
+            placeholder="Req/min (optional)"
+            value={rpm}
+            onChange={(e) => setRpm(e.target.value)}
+            aria-label="Requests per minute limit"
+          />
+          <Input
+            className="sm:w-40"
+            type="number"
+            min={0}
+            step="0.01"
+            placeholder="USD cap (optional)"
+            value={budget}
+            onChange={(e) => setBudget(e.target.value)}
+            aria-label="Spending cap in USD"
           />
           <Button type="submit" disabled={!name.trim() || create.isPending}>
             {create.isPending ? 'Creating…' : 'Create key'}
@@ -93,7 +123,7 @@ export default function KeysPage() {
         ) : (
           <>
             {revoke.isError && <div className="mb-3"><ErrorState error={revoke.error} /></div>}
-            <Table head={['Name', 'Key', 'Status', 'Created', 'Last used', '']}>
+            <Table head={['Name', 'Key', 'Status', 'Limits', 'Spent', 'Created', 'Last used', '']}>
               {keys.data.map((k) => (
                 <tr key={k.id} className={k.status === 'revoked' ? 'text-slate-400' : ''}>
                   <Td className="font-medium">{k.name}</Td>
@@ -101,6 +131,12 @@ export default function KeysPage() {
                   <Td>
                     {k.status === 'active' ? <Badge tone="green">active</Badge> : <Badge>revoked {relative(k.revoked_at)}</Badge>}
                   </Td>
+                  <Td className="text-xs text-slate-600">
+                    {k.rpm_limit ? `${k.rpm_limit}/min` : '—'}
+                    {' · '}
+                    {k.budget_usd ? `cap ${usd(k.budget_usd, 4)}` : 'no cap'}
+                  </Td>
+                  <Td className="tabular-nums">{usd(k.spent_usd, 6)}</Td>
                   <Td>{dateTime(k.created_at)}</Td>
                   <Td title={k.last_used_at ?? undefined}>{relative(k.last_used_at)}</Td>
                   <Td className="text-right">

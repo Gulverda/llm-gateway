@@ -77,6 +77,9 @@ export type ApiKey = {
   last_used_at: string | null
   revoked_at: string | null
   status: 'active' | 'revoked'
+  rpm_limit: number | null
+  budget_usd: string | null
+  spent_usd: string
 }
 
 export type CreatedKey = ApiKey & { key: string }
