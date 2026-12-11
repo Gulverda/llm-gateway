@@ -125,3 +125,21 @@ async def test_client_disconnect_closes_upstream_and_records_partial_usage(app, 
     assert row.status_code == 499 and row.error_type == "client_disconnected"
     assert row.usage_estimated and row.output_tokens == 5  # "Hello there, this" -> ceil(17/4)
     assert opened.stream._response.is_closed
+
+
+@respx.mock
+async def test_stream_falls_back_when_model_is_no_longer_served(client, auth):
+    gone = error(400, "invalid_request", "anthropic/claude-sonnet-4 is no longer available "
+                 "on KodikRouter: no provider serves this model anymore.")
+    calls = []
+
+    def handler(request: httpx.Request):
+        calls.append(json.loads(request.content)["model"])
+        return gone if len(calls) == 1 else default_stream()
+
+    respx.post(UPSTREAM).mock(side_effect=handler)
+    r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
+
+    assert r.status_code == 200
+    assert r.headers["X-Gateway-Deployment"] == "mistral-large"
+    assert events(r.text)[-1] == "[DONE]"

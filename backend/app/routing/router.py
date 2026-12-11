@@ -71,9 +71,13 @@ def client_error(exc: UpstreamError, deployment: Deployment | None) -> GatewayEr
     401/402/403/404 from the upstream are the gateway's own account or catalog
     problems, not the caller's, so they become 502 with the upstream code kept.
     Retryable statuses (429/502/503/504) pass through as they are.
+    A model the upstream no longer serves is a catalog problem too: 502.
     """
     status = exc.effective_status
     where = f" (deployment {deployment.id})" if deployment else ""
+    if exc.model_unavailable:
+        return GatewayError(502, f"Upstream no longer serves this model{where}: {exc.message}",
+                            code="model_unavailable")
     if status == 400:
         return GatewayError(400, exc.message, code=exc.code or "upstream_bad_request")
     if status in (401, 402, 403, 404):

@@ -111,3 +111,45 @@ async def test_attempt_chain_is_queryable_by_request_id(client, auth, admin_head
     assert [c["deployment_id"] for c in chain] == ["mistral-large", "claude-sonnet-4"]
     cat = (await client.get("/admin/catalog", headers=admin_headers)).json()["data"]
     assert cat[0]["deployments"][0]["input_price_per_1m"] == "3.00"
+
+
+# What KodikRouter really returns for a retired model (HTTP 400, generic code).
+GONE = error(400, "invalid_request",
+             "Провайдер отклонил запрос: anthropic/claude-sonnet-4 is no longer available on "
+             "KodikRouter: no provider serves this model anymore. See available models at "
+             "https://kodikrouter.ai/billing")
+
+
+@respx.mock
+async def test_model_no_longer_served_falls_back(app, client, auth):
+    app.state.router.breaker.threshold = 1
+    route = respx.post(UPSTREAM).mock(side_effect=by_model({
+        "anthropic/claude-sonnet-4": GONE,
+        "mistralai/mistral-large": completion(model="mistralai/mistral-large"),
+    }))
+    r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
+    assert r.status_code == 200
+    assert r.headers["X-Gateway-Deployment"] == "mistral-large"
+    assert route.call_count == 2
+    first, _ = await request_logs()
+    assert (first.status_code, first.is_final) == (400, False)
+    assert "no longer available" in first.error_message
+    # it counts against the deployment, so the breaker stops trying it
+    assert app.state.router.breaker.state("claude-sonnet-4") == "open"
+
+
+@respx.mock
+async def test_every_model_gone_is_a_502_not_the_callers_400(client, auth):
+    respx.post(UPSTREAM).mock(return_value=GONE)
+    r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
+    assert r.status_code == 502
+    assert r.json()["error"]["code"] == "model_unavailable"
+
+
+@respx.mock
+async def test_ordinary_400_still_reaches_the_client(client, auth):
+    route = respx.post(UPSTREAM).mock(
+        return_value=error(400, "invalid_request", "max_tokens must be positive"))
+    r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
+    assert r.status_code == 400
+    assert route.call_count == 1

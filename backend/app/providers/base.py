@@ -1,6 +1,7 @@
 """Provider interface. A provider speaks to one upstream API; the router decides
 which deployment to call and what to do when a call fails."""
 
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -9,6 +10,18 @@ from app.routing.catalog import Deployment
 
 # Errors worth trying on the next deployment. Anything else is final.
 RETRYABLE_STATUS = frozenset({429, 502, 503, 504})
+
+# "This model is gone" is a problem of one deployment, not of the caller's request:
+# the next deployment (another model) can still answer. KodikRouter reports it as a
+# 4xx with a message such as "... is no longer available on KodikRouter: no provider
+# serves this model anymore", so it is matched by code and by message.
+MODEL_UNAVAILABLE_CODES = frozenset({"model_not_found", "model_unavailable",
+                                     "model_not_available", "model_deprecated"})
+_MODEL_UNAVAILABLE_TEXT = re.compile(
+    r"no longer available|no provider|model[^.]{0,80}?(not found|not available|unavailable"
+    r"|does not exist|deprecated)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -29,10 +42,19 @@ class UpstreamError(Exception):
         super().__init__(self.message)
 
     @property
+    def model_unavailable(self) -> bool:
+        """The upstream no longer serves this deployment's model."""
+        if self.kind != "http" or self.status not in (400, 404, 410, 422):
+            return False
+        if self.code in MODEL_UNAVAILABLE_CODES or self.status == 410:
+            return True
+        return bool(_MODEL_UNAVAILABLE_TEXT.search(self.message or ""))
+
+    @property
     def retryable(self) -> bool:
         if self.kind in ("timeout", "connection"):
             return True
-        return self.status in RETRYABLE_STATUS
+        return self.status in RETRYABLE_STATUS or self.model_unavailable
 
     @property
     def effective_status(self) -> int:
