@@ -12,6 +12,7 @@ from app.core.logging import RequestIdMiddleware, configure_logging
 from app.db.session import dispose_engine, init_engine
 from app.providers.openai_compatible import OpenAICompatibleProvider
 from app.routing.breaker import CircuitBreaker
+from app.routing.cache import ResponseCache
 from app.routing.catalog import load_catalog
 from app.routing.faults import FaultRegistry
 from app.routing.prices import sync_prices
@@ -52,6 +53,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.catalog, providers, FaultRegistry(settings.fault_timeout_delay_seconds),
         CircuitBreaker(settings.circuit_breaker_threshold,
                        settings.circuit_breaker_cooldown_seconds),
+        ResponseCache(settings.cache_max_entries, settings.cache_ttl_seconds)
+        if settings.cache_max_entries > 0 else None,
     )
 
     app.add_middleware(
@@ -60,7 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Gateway-Deployment", "X-Request-ID"],
+        expose_headers=["X-Gateway-Deployment", "X-Gateway-Cache", "X-Request-ID"],
     )
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)

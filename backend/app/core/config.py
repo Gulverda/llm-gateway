@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     circuit_breaker_cooldown_seconds: float = 30.0
     # Load prices from KodikRouter's public catalog at startup (catalog.yaml is the fallback).
     price_sync_on_startup: bool = True
+    # Cache identical non-streamed requests at temperature 0 (0 entries disables it).
+    cache_max_entries: int = 512
+    cache_ttl_seconds: float = 600.0
 
     log_level: str = "INFO"
     log_json: bool = True

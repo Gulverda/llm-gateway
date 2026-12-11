@@ -30,6 +30,7 @@ class Attempt:
     usage_estimated: bool = False
     error_type: str | None = None
     error_message: str | None = None
+    cache_of: str | None = None  # a cache hit: the deployment that produced the answer
 
     @property
     def cost(self) -> Decimal:
@@ -44,8 +45,8 @@ async def record(attempt: Attempt) -> None:
         request_id=attempt.request_id,
         api_key_id=attempt.api_key_id,
         model_alias=attempt.model_alias,
-        deployment_id=d.id if d else None,
-        provider=d.provider if d else None,
+        deployment_id=d.id if d else attempt.cache_of,
+        provider=d.provider if d else ("cache" if attempt.cache_of else None),
         upstream_model=d.model if d else None,
         attempt=attempt.attempt,
         is_final=attempt.is_final,

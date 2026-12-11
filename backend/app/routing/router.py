@@ -14,6 +14,7 @@ from typing import Any
 from app.core.errors import GatewayError, error_body, error_type_for
 from app.providers.base import Provider, UpstreamError, UpstreamStream
 from app.routing.breaker import CircuitBreaker
+from app.routing.cache import ResponseCache
 from app.routing.catalog import Catalog, Deployment
 from app.routing.faults import FaultRegistry
 from app.usage.recorder import Attempt, record
@@ -91,6 +92,7 @@ class RequestContext:
     client_wants_usage: bool = False
     attempts: int = 0
     cost: Decimal = Decimal("0")  # sum over all attempts, for budget settlement
+    cache_hit: bool = False
     on_done: Callable[["RequestContext"], Awaitable[None]] | None = None
     _done: bool = False
 
@@ -116,8 +118,10 @@ class OpenedStream:
 
 class Router:
     def __init__(self, catalog: Catalog, providers: dict[str, Provider],
-                 faults: FaultRegistry, breaker: CircuitBreaker | None = None) -> None:
+                 faults: FaultRegistry, breaker: CircuitBreaker | None = None,
+                 cache: ResponseCache | None = None) -> None:
         self.catalog = catalog
+        self.cache = cache
         self.providers = providers
         self.faults = faults
         self.breaker = breaker or CircuitBreaker()
@@ -175,6 +179,29 @@ class Router:
             await ctx.done()
 
     async def _complete(self, ctx: RequestContext) -> tuple[dict[str, Any], Deployment]:
+        cache_key = None
+        if self.cache and ResponseCache.cacheable(ctx.payload, ctx.stream):
+            cache_key = ResponseCache.key(ctx.alias, ctx.payload)
+            hit = self.cache.get(cache_key)
+            if hit:
+                body, deployment_id = hit
+                ctx.cache_hit = True
+                ctx.attempts += 1
+                await record(Attempt(
+                    request_id=ctx.request_id, api_key_id=ctx.api_key_id,
+                    model_alias=ctx.alias, deployment=None, attempt=ctx.attempts,
+                    stream=False, status_code=200, latency_ms=0,
+                    error_type=None, cache_of=deployment_id,
+                ))
+                served = next((d for d in self.alias_deployments(ctx.alias)
+                               if d.id == deployment_id), None)
+                return body, served or self.alias_deployments(ctx.alias)[0]
+        body, d = await self._call(ctx)
+        if cache_key:
+            self.cache.put(cache_key, body, d.id)
+        return body, d
+
+    async def _call(self, ctx: RequestContext) -> tuple[dict[str, Any], Deployment]:
         deployments = self.deployments_for(ctx.alias)
         last: tuple[UpstreamError, Deployment] | None = None
         for i, d in enumerate(deployments):

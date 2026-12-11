@@ -77,6 +77,7 @@ async def chat_completions(
         data, deployment = await gateway.complete(ctx)
         return JSONResponse(data, headers={
             "X-Gateway-Deployment": deployment.id, "X-Request-ID": ctx.request_id,
+            "X-Gateway-Cache": "hit" if ctx.cache_hit else "miss",
         })
 
     opened = await gateway.open_stream(ctx)
