@@ -99,3 +99,15 @@ async def test_injected_timeout_and_remaining_count(client, auth, admin_headers)
 async def test_fault_on_unknown_deployment_is_404(client, admin_headers):
     r = await client.put("/admin/faults/nope", json={"status": 503}, headers=admin_headers)
     assert r.status_code == 404
+
+
+@respx.mock
+async def test_attempt_chain_is_queryable_by_request_id(client, auth, admin_headers):
+    respx.post(UPSTREAM).mock(side_effect=[error(503), completion()])
+    r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
+    rid = r.headers["X-Request-ID"]
+    chain = (await client.get(f"/admin/requests?request_id={rid}&attempts=true",
+                              headers=admin_headers)).json()["data"]
+    assert [c["deployment_id"] for c in chain] == ["mistral-large", "claude-sonnet-4"]
+    cat = (await client.get("/admin/catalog", headers=admin_headers)).json()["data"]
+    assert cat[0]["deployments"][0]["input_price_per_1m"] == "3.00"

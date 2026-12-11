@@ -58,6 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(chat.router)
     app.include_router(keys.router)
     app.include_router(faults.router)
+    app.include_router(faults.catalog_router)
     app.include_router(usage.router)
     return app
 

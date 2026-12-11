@@ -152,8 +152,11 @@ StatusFilter = Literal["success", "error"] | int | None
 
 
 async def recent_requests(session: AsyncSession, f: UsageFilter, status: StatusFilter,
-                          limit: int, offset: int, final_only: bool) -> dict:
+                          limit: int, offset: int, final_only: bool,
+                          request_id: str | None = None) -> dict:
     where = f.clauses()
+    if request_id:
+        where.append(RequestLog.request_id == request_id)
     if final_only:
         where.append(RequestLog.is_final)
     if status == "success":

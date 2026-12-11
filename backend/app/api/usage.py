@@ -45,6 +45,7 @@ async def requests(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     attempts: Annotated[bool, Query(description="Include fallback attempts")] = False,
+    request_id: Annotated[str | None, Query(description="One client request")] = None,
 ) -> dict:
     parsed: str | int | None = status
     if status and status not in ("success", "error"):
@@ -52,4 +53,5 @@ async def requests(
             raise GatewayError(400, "status must be success, error or an HTTP code",
                                param="status")
         parsed = int(status)
-    return await recent_requests(session, f, parsed, limit, offset, final_only=not attempts)
+    return await recent_requests(session, f, parsed, limit, offset, final_only=not attempts,
+                                 request_id=request_id)

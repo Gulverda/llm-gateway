@@ -54,3 +54,18 @@ async def clear_fault(deployment_id: str, registry: Registry) -> dict:
 async def clear_all(registry: Registry) -> dict:
     registry.clear_all()
     return {"cleared": True}
+
+
+catalog_router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
+
+
+@catalog_router.get("/catalog")
+async def catalog(request: Request, registry: Registry) -> dict:
+    """Aliases with their deployments, prices and any injected fault (for the console)."""
+    faults = {f.deployment_id: f.as_dict() for f in registry.list()}
+    return {"data": [
+        {"alias": m.alias, "description": m.description, "deployments": [
+            {**d.model_dump(mode="json"), "fault": faults.get(d.id)} for d in m.deployments
+        ]}
+        for m in request.app.state.catalog.aliases()
+    ]}
