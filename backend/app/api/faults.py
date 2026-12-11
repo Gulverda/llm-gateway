@@ -63,9 +63,11 @@ catalog_router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depend
 async def catalog(request: Request, registry: Registry) -> dict:
     """Aliases with their deployments, prices and any injected fault (for the console)."""
     faults = {f.deployment_id: f.as_dict() for f in registry.list()}
+    breaker = request.app.state.router.breaker
     return {"data": [
         {"alias": m.alias, "description": m.description, "deployments": [
-            {**d.model_dump(mode="json"), "fault": faults.get(d.id)} for d in m.deployments
+            {**d.model_dump(mode="json"), "fault": faults.get(d.id),
+             "circuit": breaker.snapshot(d.id)} for d in m.deployments
         ]}
         for m in request.app.state.catalog.aliases()
     ]}

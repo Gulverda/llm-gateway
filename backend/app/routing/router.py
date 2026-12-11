@@ -12,6 +12,7 @@ from typing import Any
 
 from app.core.errors import GatewayError, error_body, error_type_for
 from app.providers.base import Provider, UpstreamError, UpstreamStream
+from app.routing.breaker import CircuitBreaker
 from app.routing.catalog import Catalog, Deployment
 from app.routing.faults import FaultRegistry
 from app.usage.recorder import Attempt, record
@@ -104,21 +105,36 @@ class OpenedStream:
 
 class Router:
     def __init__(self, catalog: Catalog, providers: dict[str, Provider],
-                 faults: FaultRegistry) -> None:
+                 faults: FaultRegistry, breaker: CircuitBreaker | None = None) -> None:
         self.catalog = catalog
         self.providers = providers
         self.faults = faults
+        self.breaker = breaker or CircuitBreaker()
         missing = {d.provider for m in catalog.aliases() for d in m.deployments} - set(providers)
         if missing:
             raise ValueError(f"catalog uses unknown providers: {sorted(missing)}")
 
     def deployments_for(self, alias: str) -> list[Deployment]:
+        """The alias's deployments in catalog order, minus those whose circuit is open.
+        If every circuit is open, all of them are tried anyway."""
         model = self.catalog.get(alias)
         if model is None:
             raise GatewayError(404, f"The model '{alias}' does not exist. "
                                "See GET /v1/models for the available models.",
                                code="model_not_found", param="model")
-        return model.deployments
+        allowed = [d for d in model.deployments if self.breaker.allow(d.id)]
+        skipped = [d.id for d in model.deployments if d not in allowed]
+        if skipped:
+            log.info("circuit open, skipping %s", ", ".join(skipped))
+        return allowed or model.deployments
+
+    def _verdict(self, d: Deployment, exc: UpstreamError | None) -> None:
+        if exc is None:
+            self.breaker.record_success(d.id)
+        elif exc.retryable:
+            self.breaker.record_failure(d.id)
+        else:
+            self.breaker.release_probe(d.id)
 
     async def _record_failure(self, ctx: RequestContext, d: Deployment, exc: UpstreamError,
                               started: float, final: bool) -> None:
@@ -146,12 +162,14 @@ class Router:
                 log.warning("request %s: %s failed (%s %s)%s", ctx.request_id, d.id,
                             exc.effective_status, exc.message,
                             ", falling back" if will_retry else "")
+                self._verdict(d, exc)
                 await self._record_failure(ctx, d, exc, started, final=not will_retry)
                 if not exc.retryable:
                     raise client_error(exc, d) from exc
                 last = (exc, d)
                 continue
 
+            self._verdict(d, None)
             usage = usage_from(body)
             estimated = usage is None
             if usage is None:
@@ -205,11 +223,13 @@ class Router:
                 log.warning("request %s: stream on %s failed (%s %s)%s", ctx.request_id, d.id,
                             exc.effective_status, exc.message,
                             ", falling back" if will_retry else "")
+                self._verdict(d, exc)
                 await self._record_failure(ctx, d, exc, started, final=not will_retry)
                 if not exc.retryable:
                     raise client_error(exc, d) from exc
                 last = (exc, d)
                 continue
+            self._verdict(d, None)
             return OpenedStream(ctx=ctx, deployment=d, stream=stream, events=events,
                                 first=first, started=started, attempt=ctx.attempts)
 

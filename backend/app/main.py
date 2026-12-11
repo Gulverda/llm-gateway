@@ -9,6 +9,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.db.session import dispose_engine, init_engine
 from app.providers.openai_compatible import OpenAICompatibleProvider
+from app.routing.breaker import CircuitBreaker
 from app.routing.catalog import load_catalog
 from app.routing.faults import FaultRegistry
 from app.routing.router import Router
@@ -37,8 +38,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings.kodikrouter_api_key.get_secret_value(), app.state.http,
         ),
     }
-    app.state.router = Router(app.state.catalog, providers,
-                              FaultRegistry(settings.fault_timeout_delay_seconds))
+    app.state.router = Router(
+        app.state.catalog, providers, FaultRegistry(settings.fault_timeout_delay_seconds),
+        CircuitBreaker(settings.circuit_breaker_threshold,
+                       settings.circuit_breaker_cooldown_seconds),
+    )
 
     app.add_middleware(
         CORSMiddleware,
