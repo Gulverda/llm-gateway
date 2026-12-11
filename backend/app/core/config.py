@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # Load prices from KodikRouter's public catalog at startup (catalog.yaml is the fallback).
     price_sync_on_startup: bool = True
 
+    log_level: str = "INFO"
+    log_json: bool = True
+
     # Comma-separated list of origins allowed to call the API from a browser.
     cors_origins: str = "http://localhost:5173"
 

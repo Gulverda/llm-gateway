@@ -1,4 +1,3 @@
-import uuid
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -6,6 +5,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.auth import Principal, require_api_key
+from app.core.logging import new_request_id
 from app.db.session import SessionDep
 from app.routing.router import RequestContext, Router
 from app.usage.limits import check_rate_limit, reserve_budget, settle, worst_case_cost
@@ -53,7 +53,7 @@ async def chat_completions(
 ):
     gateway: Router = request.app.state.router
     ctx = RequestContext(
-        request_id=f"req_{uuid.uuid4().hex}",
+        request_id=getattr(request.state, "request_id", None) or new_request_id(),
         api_key_id=principal.key_id,
         alias=body.model,
         payload=body.upstream_payload(),

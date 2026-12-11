@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api import chat, faults, keys, models, usage
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
+from app.core.logging import RequestIdMiddleware, configure_logging
 from app.db.session import dispose_engine, init_engine
 from app.providers.openai_compatible import OpenAICompatibleProvider
 from app.routing.breaker import CircuitBreaker
@@ -19,6 +20,7 @@ from app.routing.router import Router
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    configure_logging(settings.log_level, settings.log_json)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -60,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
         expose_headers=["X-Gateway-Deployment", "X-Request-ID"],
     )
+    app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
 
     @app.get("/healthz", include_in_schema=False)
