@@ -270,3 +270,4 @@ most of the code and tests, phase by phase, from a plan we agreed on, and read t
 KodikRouter docs (errors, streaming, catalog) so the gateway matches its real behaviour.
 [Your part: what you decided, reviewed, changed and tested yourself, for example the
 trade-offs above and the checks against real KodikRouter models.]
+# llm-gateway
