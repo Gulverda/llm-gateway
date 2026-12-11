@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     # Circuit breaker: open after N retryable failures in a row, probe again after cooldown.
     circuit_breaker_threshold: int = 3
     circuit_breaker_cooldown_seconds: float = 30.0
+    # Load prices from KodikRouter's public catalog at startup (catalog.yaml is the fallback).
+    price_sync_on_startup: bool = True
 
     # Comma-separated list of origins allowed to call the API from a browser.
     cors_origins: str = "http://localhost:5173"

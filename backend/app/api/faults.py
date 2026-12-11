@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.core.auth import require_admin
 from app.core.errors import GatewayError
 from app.routing.faults import Fault, FaultRegistry
+from app.routing.prices import sync_prices
 
 router = APIRouter(prefix="/admin/faults", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -71,3 +72,11 @@ async def catalog(request: Request, registry: Registry) -> dict:
         ]}
         for m in request.app.state.catalog.aliases()
     ]}
+
+
+@catalog_router.post("/catalog/sync-prices")
+async def sync_catalog_prices(request: Request) -> dict:
+    """Reload deployment prices from KodikRouter's public catalog (GET /v1/catalog/models)."""
+    report = await sync_prices(request.app.state.catalog, request.app.state.http,
+                               request.app.state.settings.kodikrouter_base_url)
+    return {"data": report}

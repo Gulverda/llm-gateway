@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 import httpx
@@ -12,6 +13,7 @@ from app.providers.openai_compatible import OpenAICompatibleProvider
 from app.routing.breaker import CircuitBreaker
 from app.routing.catalog import load_catalog
 from app.routing.faults import FaultRegistry
+from app.routing.prices import sync_prices
 from app.routing.router import Router
 
 
@@ -21,6 +23,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         init_engine(settings.database_url)
+        if settings.price_sync_on_startup:
+            report = await sync_prices(app.state.catalog, app.state.http,
+                                       settings.kodikrouter_base_url)
+            updated = sum(r["status"] == "updated" for r in report)
+            logging.getLogger("gateway.prices").info(
+                "price sync: %d of %d deployments updated", updated, len(report))
         yield
         await app.state.http.aclose()
         await dispose_engine()

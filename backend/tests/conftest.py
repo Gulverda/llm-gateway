@@ -20,6 +20,7 @@ def settings(tmp_path) -> Settings:
         admin_token=SecretStr(ADMIN),
         catalog_path="catalog.yaml",
         fault_timeout_delay_seconds=0,
+        price_sync_on_startup=False,
     )
 
 
