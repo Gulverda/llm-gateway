@@ -99,3 +99,29 @@ async def test_stream_without_done_is_reported(client, auth):
     assert events(r.text)[-1]["error"]["code"] == "stream_truncated"
     [row] = await request_logs()
     assert row.status_code == 502 and row.output_tokens == 3  # usage was received
+
+
+@respx.mock
+async def test_client_disconnect_closes_upstream_and_records_partial_usage(app, api_key):
+    """Drive the relay directly: the client reads two chunks, then goes away."""
+    import asyncio
+
+    from app.routing.router import RequestContext
+
+    respx.post(UPSTREAM).mock(return_value=sse(
+        chunk(role="assistant", content="Hello"), chunk(" there, this"), chunk(" is long"),
+        usage_chunk(10, 9)))
+    router = app.state.router
+    ctx = RequestContext(request_id="req_x", api_key_id=None, alias="smart-chat",
+                         payload={"messages": [{"role": "user", "content": "Hi"}]}, stream=True)
+    opened = await router.open_stream(ctx)
+    relay = router.relay(opened)
+    await relay.__anext__()
+    await relay.__anext__()
+    await relay.aclose()  # what Starlette does when the client disconnects
+    await asyncio.sleep(0.05)
+
+    [row] = await request_logs()
+    assert row.status_code == 499 and row.error_type == "client_disconnected"
+    assert row.usage_estimated and row.output_tokens == 5  # "Hello there, this" -> ceil(17/4)
+    assert opened.stream._response.is_closed
