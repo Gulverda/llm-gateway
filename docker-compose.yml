@@ -3,7 +3,8 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-gateway}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gateway}
+      # No default password: it comes from .env (see .env.example).
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (cp .env.example .env)}
       POSTGRES_DB: ${POSTGRES_DB:-gateway}
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -19,7 +20,7 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-gateway}:${POSTGRES_PASSWORD:-gateway}@db:5432/${POSTGRES_DB:-gateway}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-gateway}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-gateway}
     depends_on:
       db:
         condition: service_healthy
@@ -54,9 +55,10 @@ services:
     image: postgres:16-alpine
     profiles: [loadtest]
     environment:
+      # A throwaway database on tmpfs, reachable only on the compose network.
       POSTGRES_USER: loadtest
-      POSTGRES_PASSWORD: loadtest
       POSTGRES_DB: loadtest
+      POSTGRES_HOST_AUTH_METHOD: trust
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
@@ -70,7 +72,7 @@ services:
     pull_policy: never
     profiles: [loadtest]
     environment: &loadtest-env
-      DATABASE_URL: postgresql+asyncpg://loadtest:loadtest@db-loadtest:5432/loadtest
+      DATABASE_URL: postgresql+asyncpg://loadtest@db-loadtest:5432/loadtest
       KODIKROUTER_BASE_URL: http://fake-upstream:9000/v1
       KODIKROUTER_API_KEY: fake-upstream-needs-no-key
       PRICE_SYNC_ON_STARTUP: "false"

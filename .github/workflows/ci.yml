@@ -28,8 +28,9 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: gateway
-          POSTGRES_PASSWORD: gateway
           POSTGRES_DB: gateway
+          # throwaway CI database: no password needed
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U gateway" --health-interval 2s --health-retries 20
@@ -37,7 +38,7 @@ jobs:
       run:
         working-directory: backend
     env:
-      DATABASE_URL: postgresql+asyncpg://gateway:gateway@localhost:5432/gateway
+      DATABASE_URL: postgresql+asyncpg://gateway@localhost:5432/gateway
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
