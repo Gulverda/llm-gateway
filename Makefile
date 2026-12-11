@@ -30,7 +30,7 @@ test-local:    ## Run backend tests with a local Python 3.11+
 	cd backend && python -m venv .venv && .venv/bin/pip install -q -e ".[dev]" && .venv/bin/pytest -q
 
 lint:          ## Lint backend and frontend
-	docker compose run --rm --no-deps api ruff check app tests scripts alembic
+	docker compose run --rm --no-deps api ruff check app tests scripts alembic loadtest
 	cd frontend && npm ci && npx oxlint src
 
 LOADTEST_ARGS ?= --requests 2000 --concurrency 50

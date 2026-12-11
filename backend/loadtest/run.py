@@ -12,7 +12,6 @@ request spent in the gateway minus the time spent waiting on the upstream.
 
 import argparse
 import asyncio
-import json
 import os
 import random
 import re
@@ -102,8 +101,8 @@ async def _empty():
     yield
 
 
-async def wait_ready(client: httpx.AsyncClient, base: str, timeout: float = 90) -> None:
-    deadline = time.monotonic() + timeout
+async def wait_ready(client: httpx.AsyncClient, base: str, wait_s: float = 90) -> None:
+    deadline = time.monotonic() + wait_s
     while True:
         try:
             if (await client.get(f"{base}/healthz")).status_code == 200:
