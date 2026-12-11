@@ -1,20 +1,22 @@
 # Public model aliases -> ordered deployments.
 # The router tries deployments top to bottom and falls back on retryable errors.
 # Prices are USD per 1M tokens, from KodikRouter's public catalog (GET /v1/catalog/models).
+# The catalog also lists retired models, so every model here was checked with a real
+# completion (2026-12-11); anthropic/claude-sonnet-4 and mistralai/mistral-large are gone.
 models:
   smart-chat:
     description: Strong general model with cheaper fallbacks
     deployments:
-      - id: claude-sonnet-4
+      - id: claude-sonnet-5.5
         provider: kodikrouter
-        model: anthropic/claude-sonnet-4
-        input_price_per_1m: "3.00"
-        output_price_per_1m: "15.00"
-      - id: mistral-large
-        provider: kodikrouter
-        model: mistralai/mistral-large
+        model: anthropic/claude-sonnet-5.5
         input_price_per_1m: "2.00"
-        output_price_per_1m: "6.00"
+        output_price_per_1m: "10.00"
+      - id: mistral-medium-3.5
+        provider: kodikrouter
+        model: mistralai/mistral-medium-3-5
+        input_price_per_1m: "1.50"
+        output_price_per_1m: "7.50"
       - id: gpt-4o-mini
         provider: kodikrouter
         model: openai/gpt-4o-mini

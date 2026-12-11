@@ -10,7 +10,7 @@ CATALOG = "https://upstream.test/v1/catalog/models/"
 async def test_sync_updates_prices_and_keeps_missing_ones(app, client, admin_headers):
     def handler(request: httpx.Request):
         model = request.url.path.removeprefix("/v1/catalog/models/")
-        if model == "anthropic/claude-sonnet-4":
+        if model == "anthropic/claude-sonnet-5.5":
             return httpx.Response(200, json={"id": model, "input_price_per_1m": 2.5,
                                              "output_price_per_1m": 12.0})
         if model == "openai/gpt-4o-mini":  # same as catalog.yaml
@@ -22,9 +22,9 @@ async def test_sync_updates_prices_and_keeps_missing_ones(app, client, admin_hea
     r = await client.post("/admin/catalog/sync-prices", headers=admin_headers)
     assert r.status_code == 200
     report = {x["deployment_id"]: x["status"] for x in r.json()["data"]}
-    assert report["claude-sonnet-4"] == "updated"
+    assert report["claude-sonnet-5.5"] == "updated"
     assert report["gpt-4o-mini"] == "unchanged"
-    assert report["mistral-large"] == "kept (not found)"
+    assert report["mistral-medium-3.5"] == "kept (not found)"
     # each distinct upstream model is fetched once, though gpt-4o-mini is in two aliases
     assert route.call_count == 5
 
@@ -38,4 +38,4 @@ async def test_sync_survives_an_unreachable_catalog(app, client, admin_headers):
     r = await client.post("/admin/catalog/sync-prices", headers=admin_headers)
     assert r.status_code == 200
     assert {x["status"] for x in r.json()["data"]} == {"kept (not found)"}
-    assert app.state.catalog.get("smart-chat").deployments[0].input_price_per_1m == Decimal("3.00")
+    assert app.state.catalog.get("smart-chat").deployments[0].input_price_per_1m == Decimal("2.00")

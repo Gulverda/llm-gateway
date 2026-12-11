@@ -9,7 +9,7 @@ def test_repo_catalog_loads():
     catalog = load_catalog("catalog.yaml")
     smart = catalog.get("smart-chat")
     assert smart is not None
-    assert [d.id for d in smart.deployments][0] == "claude-sonnet-4"
+    assert [d.id for d in smart.deployments][0] == "claude-sonnet-5.5"
     assert isinstance(smart.deployments[0].input_price_per_1m, Decimal)
 
 

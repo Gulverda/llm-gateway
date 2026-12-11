@@ -7,7 +7,7 @@ import httpx
 UPSTREAM = "https://upstream.test/v1/chat/completions"
 
 
-def completion(content="Hello!", model="anthropic/claude-sonnet-4", usage=(12, 5)):
+def completion(content="Hello!", model="anthropic/claude-sonnet-5.5", usage=(12, 5)):
     body = {
         "id": "chatcmpl-test", "object": "chat.completion", "created": 1, "model": model,
         "choices": [{"index": 0, "message": {"role": "assistant", "content": content},

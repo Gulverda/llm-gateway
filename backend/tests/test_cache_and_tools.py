@@ -18,10 +18,10 @@ async def test_identical_temperature_zero_request_is_served_from_cache(client, a
     assert route.call_count == 1
     assert r1.headers["X-Gateway-Cache"] == "miss" and r2.headers["X-Gateway-Cache"] == "hit"
     assert r2.json() == r1.json()
-    assert r2.headers["X-Gateway-Deployment"] == "claude-sonnet-4"
+    assert r2.headers["X-Gateway-Deployment"] == "claude-sonnet-5.5"
     miss, hit = sorted(await request_logs(), key=lambda x: x.created_at)
     assert miss.cost_usd > 0
-    assert (hit.provider, hit.deployment_id, hit.cost_usd) == ("cache", "claude-sonnet-4", 0)
+    assert (hit.provider, hit.deployment_id, hit.cost_usd) == ("cache", "claude-sonnet-5.5", 0)
 
 
 @respx.mock

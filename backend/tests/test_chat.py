@@ -15,17 +15,17 @@ async def test_non_stream_success_records_usage(client, auth):
     r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
 
     assert r.status_code == 200
-    assert r.headers["X-Gateway-Deployment"] == "claude-sonnet-4"
+    assert r.headers["X-Gateway-Deployment"] == "claude-sonnet-5.5"
     assert r.json()["usage"]["prompt_tokens"] == 1000
     sent = json.loads(route.calls[0].request.content)
-    assert sent["model"] == "anthropic/claude-sonnet-4"
+    assert sent["model"] == "anthropic/claude-sonnet-5.5"
     assert route.calls[0].request.headers["authorization"] == "Bearer sk-test-upstream"
 
     [row] = await request_logs()
     assert (row.status_code, row.is_final, row.input_tokens, row.output_tokens) == (
         200, True, 1000, 2000)
-    # 1000 * $3/1M + 2000 * $15/1M
-    assert row.cost_usd == Decimal("0.033")
+    # 1000 * $2/1M + 2000 * $10/1M
+    assert row.cost_usd == Decimal("0.022")
     assert row.usage_estimated is False
 
 

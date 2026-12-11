@@ -40,20 +40,20 @@ def test_opens_after_threshold_and_probes_after_cooldown():
 async def test_open_circuit_skips_the_deployment(app, client, auth, admin_headers):
     app.state.router.breaker.threshold = 2
     route = respx.post(UPSTREAM).mock(return_value=completion())
-    await client.put("/admin/faults/claude-sonnet-4", json={"status": 503},
+    await client.put("/admin/faults/claude-sonnet-5.5", json={"status": 503},
                      headers=admin_headers)
     for _ in range(2):
         await client.post("/v1/chat/completions", json=BODY, headers=auth)
-    await client.delete("/admin/faults/claude-sonnet-4", headers=admin_headers)
+    await client.delete("/admin/faults/claude-sonnet-5.5", headers=admin_headers)
 
     # The fault is gone, but the circuit is open: claude is not even tried.
     r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
-    assert r.headers["X-Gateway-Deployment"] == "mistral-large"
-    assert len([x for x in await request_logs() if x.deployment_id == "claude-sonnet-4"]) == 2
+    assert r.headers["X-Gateway-Deployment"] == "mistral-medium-3.5"
+    assert len([x for x in await request_logs() if x.deployment_id == "claude-sonnet-5.5"]) == 2
     assert route.call_count == 3
 
     cat = (await client.get("/admin/catalog", headers=admin_headers)).json()["data"]
-    claude = next(d for d in cat[0]["deployments"] if d["id"] == "claude-sonnet-4")
+    claude = next(d for d in cat[0]["deployments"] if d["id"] == "claude-sonnet-5.5")
     assert claude["circuit"]["state"] == "open"
 
 
@@ -73,4 +73,4 @@ async def test_400_does_not_trip_the_breaker(app, client, auth):
     app.state.router.breaker.threshold = 1
     respx.post(UPSTREAM).mock(return_value=error(400, "invalid_request"))
     await client.post("/v1/chat/completions", json=BODY, headers=auth)
-    assert app.state.router.breaker.state("claude-sonnet-4") == "closed"
+    assert app.state.router.breaker.state("claude-sonnet-5.5") == "closed"

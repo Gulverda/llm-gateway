@@ -26,11 +26,11 @@ async def seeded(app):
         k1, _ = await create_key(s, "alpha")
         k2, _ = await create_key(s, "beta")
         s.add_all([
-            log(k1.id, "smart-chat", "claude-sonnet-4", 1, cost="0.0123456789"),
+            log(k1.id, "smart-chat", "claude-sonnet-5.5", 1, cost="0.0123456789"),
             # a fallback: failed attempt + final success, same client request
-            log(k1.id, "smart-chat", "claude-sonnet-4", 2, status=503, cost="0", inp=0, out=0,
+            log(k1.id, "smart-chat", "claude-sonnet-5.5", 2, status=503, cost="0", inp=0, out=0,
                 final=False),
-            log(k1.id, "smart-chat", "mistral-large", 2, cost="0.002", attempt=2),
+            log(k1.id, "smart-chat", "mistral-medium-3.5", 2, cost="0.002", attempt=2),
             log(k2.id, "fast-chat", "gpt-4o-mini", 3, status=429, cost="0", inp=0, out=0),
             log(k2.id, "fast-chat", "gpt-4o-mini", 3, cost="0.0001"),
             log(k2.id, "fast-chat", "gpt-4o-mini", 20, cost="9"),  # outside the range below
@@ -81,8 +81,8 @@ async def test_deployment_error_rates(client, admin_headers, seeded):
     body = (await client.get("/admin/usage?start=2026-12-01&end=2026-12-04",
                              headers=admin_headers)).json()
     health = {d["deployment_id"]: d for d in body["deployments"]}
-    assert health["claude-sonnet-4"]["error_rate"] == 0.5
-    assert health["gpt-4o-mini"]["errors"] == 1 and health["mistral-large"]["errors"] == 0
+    assert health["claude-sonnet-5.5"]["error_rate"] == 0.5
+    assert health["gpt-4o-mini"]["errors"] == 1 and health["mistral-medium-3.5"]["errors"] == 0
 
 
 async def test_recent_requests_filters(client, admin_headers, seeded):

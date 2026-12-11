@@ -25,7 +25,7 @@ async def test_stream_relays_chunks_and_records_usage(client, auth):
 
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
-    assert r.headers["X-Gateway-Deployment"] == "claude-sonnet-4"
+    assert r.headers["X-Gateway-Deployment"] == "claude-sonnet-5.5"
     evs = events(r.text)
     assert evs[-1] == "[DONE]"
     text = "".join(e["choices"][0]["delta"].get("content", "") for e in evs[:-1])
@@ -61,7 +61,7 @@ async def test_stream_falls_back_before_first_chunk(client, auth):
     respx.post(UPSTREAM).mock(side_effect=handler)
     r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
 
-    assert r.headers["X-Gateway-Deployment"] == "mistral-large"
+    assert r.headers["X-Gateway-Deployment"] == "mistral-medium-3.5"
     assert events(r.text)[-1] == "[DONE]"
     first, second = await request_logs()
     assert (first.status_code, first.is_final) == (429, False)
@@ -73,7 +73,7 @@ async def test_error_as_first_event_still_falls_back(client, auth):
     first_err = sse({"error": {"code": "provider_error", "message": "overloaded"}}, done=False)
     respx.post(UPSTREAM).mock(side_effect=[first_err, default_stream()])
     r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
-    assert r.headers["X-Gateway-Deployment"] == "mistral-large"
+    assert r.headers["X-Gateway-Deployment"] == "mistral-medium-3.5"
     assert "error" not in r.text
 
 
@@ -141,5 +141,5 @@ async def test_stream_falls_back_when_model_is_no_longer_served(client, auth):
     r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
 
     assert r.status_code == 200
-    assert r.headers["X-Gateway-Deployment"] == "mistral-large"
+    assert r.headers["X-Gateway-Deployment"] == "mistral-medium-3.5"
     assert events(r.text)[-1] == "[DONE]"

@@ -28,19 +28,19 @@ def by_model(responses: dict):
 @respx.mock
 async def test_retryable_errors_fall_back(client, auth, failure):
     route = respx.post(UPSTREAM).mock(side_effect=by_model({
-        "anthropic/claude-sonnet-4": failure,
-        "mistralai/mistral-large": completion(model="mistralai/mistral-large"),
+        "anthropic/claude-sonnet-5.5": failure,
+        "mistralai/mistral-medium-3-5": completion(model="mistralai/mistral-medium-3-5"),
     }))
     r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
 
     assert r.status_code == 200
-    assert r.headers["X-Gateway-Deployment"] == "mistral-large"
+    assert r.headers["X-Gateway-Deployment"] == "mistral-medium-3.5"
     assert route.call_count == 2
     first, second = await request_logs()
-    assert (first.deployment_id, first.is_final, first.attempt) == ("claude-sonnet-4", False, 1)
+    assert (first.deployment_id, first.is_final, first.attempt) == ("claude-sonnet-5.5", False, 1)
     assert first.status_code in (429, 502, 503, 504) and first.error_message
     assert (second.deployment_id, second.is_final, second.status_code) == (
-        "mistral-large", True, 200)
+        "mistral-medium-3.5", True, 200)
     assert first.request_id == second.request_id
 
 
@@ -72,12 +72,12 @@ async def test_all_deployments_failing_returns_last_error(client, auth):
 @respx.mock
 async def test_injected_fault_triggers_fallback(client, auth, admin_headers):
     route = respx.post(UPSTREAM).mock(return_value=completion())
-    r = await client.put("/admin/faults/claude-sonnet-4", json={"status": 503},
+    r = await client.put("/admin/faults/claude-sonnet-5.5", json={"status": 503},
                          headers=admin_headers)
     assert r.status_code == 200
 
     r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
-    assert r.headers["X-Gateway-Deployment"] == "mistral-large"
+    assert r.headers["X-Gateway-Deployment"] == "mistral-medium-3.5"
     assert route.call_count == 1  # the faulted deployment never reached the upstream
     first, _ = await request_logs()
     assert first.error_type == "injected_fault" and first.status_code == 503
@@ -86,13 +86,13 @@ async def test_injected_fault_triggers_fallback(client, auth, admin_headers):
 @respx.mock
 async def test_injected_timeout_and_remaining_count(client, auth, admin_headers):
     respx.post(UPSTREAM).mock(return_value=completion())
-    await client.put("/admin/faults/claude-sonnet-4", json={"timeout": True, "remaining": 1},
+    await client.put("/admin/faults/claude-sonnet-5.5", json={"timeout": True, "remaining": 1},
                      headers=admin_headers)
 
     r1 = await client.post("/v1/chat/completions", json=BODY, headers=auth)
     r2 = await client.post("/v1/chat/completions", json=BODY, headers=auth)
-    assert r1.headers["X-Gateway-Deployment"] == "mistral-large"
-    assert r2.headers["X-Gateway-Deployment"] == "claude-sonnet-4"
+    assert r1.headers["X-Gateway-Deployment"] == "mistral-medium-3.5"
+    assert r2.headers["X-Gateway-Deployment"] == "claude-sonnet-5.5"
     assert (await client.get("/admin/faults", headers=admin_headers)).json()["data"] == []
 
 
@@ -108,9 +108,9 @@ async def test_attempt_chain_is_queryable_by_request_id(client, auth, admin_head
     rid = r.headers["X-Request-ID"]
     chain = (await client.get(f"/admin/requests?request_id={rid}&attempts=true",
                               headers=admin_headers)).json()["data"]
-    assert [c["deployment_id"] for c in chain] == ["mistral-large", "claude-sonnet-4"]
+    assert [c["deployment_id"] for c in chain] == ["mistral-medium-3.5", "claude-sonnet-5.5"]
     cat = (await client.get("/admin/catalog", headers=admin_headers)).json()["data"]
-    assert cat[0]["deployments"][0]["input_price_per_1m"] == "3.00"
+    assert cat[0]["deployments"][0]["input_price_per_1m"] == "2.00"
 
 
 # What KodikRouter really returns for a retired model (HTTP 400, generic code).
@@ -124,18 +124,18 @@ GONE = error(400, "invalid_request",
 async def test_model_no_longer_served_falls_back(app, client, auth):
     app.state.router.breaker.threshold = 1
     route = respx.post(UPSTREAM).mock(side_effect=by_model({
-        "anthropic/claude-sonnet-4": GONE,
-        "mistralai/mistral-large": completion(model="mistralai/mistral-large"),
+        "anthropic/claude-sonnet-5.5": GONE,
+        "mistralai/mistral-medium-3-5": completion(model="mistralai/mistral-medium-3-5"),
     }))
     r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
     assert r.status_code == 200
-    assert r.headers["X-Gateway-Deployment"] == "mistral-large"
+    assert r.headers["X-Gateway-Deployment"] == "mistral-medium-3.5"
     assert route.call_count == 2
     first, _ = await request_logs()
     assert (first.status_code, first.is_final) == (400, False)
     assert "no longer available" in first.error_message
     # it counts against the deployment, so the breaker stops trying it
-    assert app.state.router.breaker.state("claude-sonnet-4") == "open"
+    assert app.state.router.breaker.state("claude-sonnet-5.5") == "open"
 
 
 @respx.mock

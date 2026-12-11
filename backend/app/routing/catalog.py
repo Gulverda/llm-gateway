@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 class Deployment(BaseModel):
     id: str
     provider: str
-    model: str  # upstream model id, e.g. "anthropic/claude-sonnet-4"
+    model: str  # upstream model id, e.g. "anthropic/claude-sonnet-5.5"
     input_price_per_1m: Decimal = Field(ge=0)
     output_price_per_1m: Decimal = Field(ge=0)
 
