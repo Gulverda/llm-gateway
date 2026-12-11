@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import models
+from app.api import keys, models
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.db.session import dispose_engine, init_engine
@@ -38,6 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(models.router)
+    app.include_router(keys.router)
     return app
 
 

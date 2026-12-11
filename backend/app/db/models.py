@@ -42,6 +42,17 @@ class ApiKey(Base):
         return self.revoked_at is None
 
 
+class AdminToken(Base):
+    """An admin token created by the seed script (hashed). ADMIN_TOKEN from the
+    environment is accepted as well."""
+
+    __tablename__ = "admin_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class RequestLog(Base):
     """One row per upstream attempt. Attempts of one client request share request_id;
     the attempt that produced the client's response has is_final=True."""

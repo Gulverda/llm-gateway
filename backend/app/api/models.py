@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
-router = APIRouter()
+from app.core.auth import require_api_key
+
+router = APIRouter(dependencies=[Depends(require_api_key)])
 
 
 @router.get("/v1/models")
