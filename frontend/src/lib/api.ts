@@ -95,6 +95,7 @@ export type Deployment = {
   input_price_per_1m: string
   output_price_per_1m: string
   fault: Fault | null
+  circuit: { state: 'closed' | 'open' | 'half_open'; consecutive_failures: number; retry_in_seconds: number | null }
 }
 
 export type ModelAlias = { alias: string; description: string; deployments: Deployment[] }

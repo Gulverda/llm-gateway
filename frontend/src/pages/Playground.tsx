@@ -240,6 +240,8 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
 
 function FaultPanel({ alias }: { alias?: ModelAlias }) {
   const qc = useQueryClient()
+  // Keep circuit states fresh while the panel is open.
+  useQuery({ queryKey: ['catalog'], queryFn: () => request<{ data: ModelAlias[] }>('/admin/catalog').then((r) => r.data), refetchInterval: 3000 })
   const change = useMutation({
     mutationFn: ({ id, body }: { id: string; body: object | null }) =>
       body
@@ -253,6 +255,7 @@ function FaultPanel({ alias }: { alias?: ModelAlias }) {
     <Card title="Fault injection">
       <p className="mb-3 text-xs text-slate-500">
         Make a deployment fail to watch the gateway fall back to the next one, in order.
+        After 3 failures in a row its circuit opens and it is skipped for 30 s.
       </p>
       {change.isError && <div className="mb-3"><ErrorState error={change.error} /></div>}
       <ol className="space-y-2">
@@ -267,11 +270,16 @@ function FaultPanel({ alias }: { alias?: ModelAlias }) {
                   {d.model} · ${d.input_price_per_1m} / ${d.output_price_per_1m} per 1M
                 </div>
               </div>
-              {d.fault ? (
-                <Badge tone="red">{d.fault.timeout ? 'timeout' : `HTTP ${d.fault.status}`}</Badge>
-              ) : (
-                <Badge tone="green">healthy</Badge>
-              )}
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                {d.fault && <Badge tone="red">{d.fault.timeout ? 'timeout' : `HTTP ${d.fault.status}`}</Badge>}
+                {d.circuit.state === 'open' ? (
+                  <Badge tone="amber">circuit open{d.circuit.retry_in_seconds != null && ` · ${Math.ceil(d.circuit.retry_in_seconds)}s`}</Badge>
+                ) : d.circuit.state === 'half_open' ? (
+                  <Badge tone="amber">probing</Badge>
+                ) : !d.fault ? (
+                  <Badge tone="green">healthy</Badge>
+                ) : null}
+              </div>
             </div>
             <div className="mt-2 flex gap-1.5">
               <Button variant="secondary" className="px-2 py-1 text-xs" disabled={change.isPending}
