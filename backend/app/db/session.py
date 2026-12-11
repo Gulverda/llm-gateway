@@ -13,9 +13,11 @@ _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 
 
-def init_engine(database_url: str) -> AsyncEngine:
+def init_engine(database_url: str, pool_size: int = 5, max_overflow: int = 10) -> AsyncEngine:
     global _engine, _sessionmaker
-    _engine = create_async_engine(database_url, pool_pre_ping=True)
+    pool = {} if database_url.startswith("sqlite") else {
+        "pool_size": pool_size, "max_overflow": max_overflow}
+    _engine = create_async_engine(database_url, pool_pre_ping=True, **pool)
     _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     return _engine
 

@@ -10,6 +10,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
     database_url: str = "sqlite+aiosqlite:///./gateway.db"
+    # Every request takes a few short-lived connections (auth, limits, one usage row per
+    # attempt), so the pool must grow with concurrency; see the load test in the README.
+    db_pool_size: int = 20
+    db_max_overflow: int = 30
 
     kodikrouter_api_key: SecretStr = SecretStr("")
     kodikrouter_base_url: str = "https://api.kodikrouter.ru/v1"
@@ -22,6 +26,8 @@ class Settings(BaseSettings):
     catalog_path: str = "catalog.yaml"
     upstream_timeout_seconds: float = 60.0
     upstream_connect_timeout_seconds: float = 10.0
+    # Open connections to the upstream at once (httpx's default of 100 queues the rest).
+    upstream_max_connections: int = 500
     # How long an injected timeout fault waits before failing (to look like a real one).
     fault_timeout_delay_seconds: float = 2.0
     # Circuit breaker: open after N retryable failures in a row, probe again after cooldown.

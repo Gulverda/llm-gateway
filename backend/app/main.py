@@ -27,7 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        init_engine(settings.database_url)
+        init_engine(settings.database_url, settings.db_pool_size, settings.db_max_overflow)
         if settings.price_sync_on_startup:
             report = await sync_prices(app.state.catalog, app.state.http,
                                        settings.kodikrouter_base_url)
@@ -41,9 +41,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="LLM Gateway", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.catalog = load_catalog(settings.catalog_path)
-    app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(
-        settings.upstream_timeout_seconds, connect=settings.upstream_connect_timeout_seconds,
-    ))
+    app.state.http = httpx.AsyncClient(
+        timeout=httpx.Timeout(settings.upstream_timeout_seconds,
+                              connect=settings.upstream_connect_timeout_seconds),
+        limits=httpx.Limits(max_connections=settings.upstream_max_connections,
+                            max_keepalive_connections=min(100, settings.upstream_max_connections)),
+    )
     providers = {
         # Any OpenAI-compatible upstream can be added here without touching the router.
         "kodikrouter": OpenAICompatibleProvider(
