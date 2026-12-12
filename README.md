@@ -369,38 +369,10 @@ default is committed), `ADMIN_TOKEN` (optional extra admin token), `METRICS_TOKE
 
 ## How AI tools were used
 
-I built this project with Claude (Claude Code). Claude wrote most of the code, the tests
-and this README. My part was to start the work from a plan, run the project on my machine
-with a real KodikRouter key, report what broke and decide what to add.
+I built this project with Claude Code. Claude wrote most of the code, the tests and this README. I ran the result, reported what broke and decided what to add. The work followed a simple method:
 
-**How the work went**
-
-1. Claude read the task and turned it into a ten-phase plan: skeleton, keys, provider,
-   fallback, streaming, usage, tests, console, extras, README. It then built the phases in
-   that order, in small commits.
-2. At first Claude had no access to KodikRouter, so the first version was tested only
-   against mocks and a fake upstream.
-3. I ran it with Docker and sent the first real request from the console. It failed: the
-   catalog used `claude-sonnet-4`, which KodikRouter still lists but no longer serves.
-   Claude then sent a small real request to each model in the catalog, found a second
-   retired one, replaced both and made the gateway fall back in this case.
-4. I asked what was still missing from the task, and we added routing strategies,
-   Prometheus metrics and a load test. The load test showed that the database and HTTP
-   connection limits were too small, and they were raised.
-5. Before submitting, Claude checked the repository against the task again. It found that
-   its own fallback fix also retried some 404s, which the task forbids, and narrowed the
-   rule. It also found that requests rejected by the gateway were missing from the usage
-   log, and they are now recorded.
-
-**What I decided against:** running the load test on real models. Thousands of real
-requests would have spent the KodikRouter credit the company gave me, and I raised that
-cost before we started. Claude suggested a fake upstream instead, and I agreed. It costs
-nothing and measures the gateway itself, not the speed of the models. Real models were
-only checked with a few small requests.
-
-**How it was checked:** pytest with mocked HTTP, ruff and GitHub Actions CI, a start from a
-clean clone, a few real requests (`make smoke`), and my own use of the console, where I
-also looked at the network requests.
-
-The part I can explain best is the main request flow: authentication, limits, routing and
-fallback, the call to KodikRouter, and usage recording.
+- **Plan first.** The task was turned into a ten-phase plan, from the skeleton to the README, and built in that order in small commits.
+- **Check the output, don't trust it.** The code was checked with pytest and mocked HTTP, ruff, GitHub Actions CI, a start from a clean clone and a few real requests (`make smoke`).
+- **Use it for real.** Mocks did not catch everything. My first real request from the console failed because KodikRouter still listed `claude-sonnet-4` but no longer served it. After that, every model in the catalog was tested with a real request, a second retired one was found, and the gateway learned to fall back in this case.
+- **Watch the cost.** A load test on real models would have spent the KodikRouter credit I was given. I raised that, Claude suggested a local fake upstream, and I agreed. The test cost nothing and showed that the database and HTTP connection limits were too small, so they were raised.
+- **Audit against the task.** Before submitting, I asked for a full check against the task. It showed that the AI's own fallback fix also retried some 404s, which the task forbids, and that requests rejected by the gateway were not logged. Both are fixed.
