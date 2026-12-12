@@ -195,6 +195,11 @@ Errors always use the OpenAI shape `{"error": {"message", "type", "param", "code
   not the caller's request. Returning 401 would tell a client with a valid gateway key
   that its key is bad. The upstream status and message are kept in the log and in the
   error message. Upstream 400 passes through, since it is about the caller's parameters.
+- **One exception to "never retry a 400".** KodikRouter still lists retired models in its
+  catalog, but answers them with 400 and "no provider serves this model anymore". This
+  happened with two models during development. It says nothing about the caller's
+  request, so only that exact answer moves on to the next deployment. Every other 400,
+  and every 401/402/403/404, is final.
 - **When every deployment fails** the client gets the last error's status (for example
   503 or 504), not a generic 500.
 - **Counting.** Requests are client requests (final attempts). Tokens and cost add up
@@ -296,14 +301,14 @@ What it showed:
 - At 50 concurrent requests the gateway adds about 9 ms; throughput is close to the
   ceiling the fake latencies allow.
 - `fast-chat` (`lowest_latency`) sent about 95% of its traffic to gemma, the fastest
-  fake model, after one call to each deployment. Every injected 503 on claude fell back
-  to mistral, and no client saw an error.
+  fake model, once every deployment had been measured. The injected 503s on claude fell
+  back to the next model, and no client saw an error.
 - At 200 concurrent requests the default SQLAlchemy pool (5 + 10 connections) and
   httpx's 100-connection limit queued requests: p99 was 6 s. They are now settings
   (`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `UPSTREAM_MAX_CONNECTIONS`) with larger defaults,
-  which gave 1.6x the throughput and a 6x lower p99. The rest is one Python process's
-  CPU (each request does a few small DB writes); more throughput means more API
-  replicas, which needs the in-memory state below moved to Redis.
+  which gave 1.6x the throughput and a 6x lower p99. The overhead that remains at 200
+  is probably the CPU of the single Python process, but that was not profiled. More API
+  replicas would be the next step, with the in-memory state below moved to Redis.
 
 `make smoke` is the check against real models: 6 requests (half streamed, `max_tokens`
 16) through the running gateway on `smart-chat` and `fast-chat`, with a temporary key
@@ -317,6 +322,13 @@ of outlier `lowest_latency` routing and the upstream timeout are there for.
 - A **second provider** and weighted routing are not implemented. A second
   OpenAI-compatible provider is one entry in `providers` in `app/main.py` plus
   deployments in the catalog.
+- Requests the gateway rejects itself (bad key, unknown model, rate limit, budget) are in
+  the JSON logs and `/metrics`, but not in `request_logs` or on the usage page.
+- The console does not show or change the routing strategy; its fault panel lists
+  deployments in catalog order, while `fast-chat` is tried in latency order.
+- With `lowest_latency`, a deployment that was slow once is only measured again when the
+  faster ones fail, so it can stay unused after it recovers.
+- The load test uses a small Python runner, not Locust or k6.
 - In-memory state (faults, breaker, cache, latency averages) is per process and resets
   on restart.
 - The rate-limit window is a fixed minute, not sliding; rejected requests also count.
@@ -362,4 +374,3 @@ most of the code and tests, phase by phase, from a plan we agreed on, and read t
 KodikRouter docs (errors, streaming, catalog) so the gateway matches its real behaviour.
 [Your part: what you decided, reviewed, changed and tested yourself, for example the
 trade-offs above and the checks against real KodikRouter models.]
-# llm-gateway

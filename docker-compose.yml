@@ -16,6 +16,7 @@ services:
 
   api:
     build: ./backend
+    image: llm-gateway-api  # fixed name: the load test services below reuse this image
     env_file:
       - path: .env
         required: false
