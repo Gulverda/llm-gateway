@@ -153,3 +153,16 @@ async def test_ordinary_400_still_reaches_the_client(client, auth):
     r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
     assert r.status_code == 400
     assert route.call_count == 1
+
+
+@pytest.mark.parametrize("status,code,message", [
+    (404, "model_not_found", "The model does not exist"),
+    (404, "not_found", "mistralai/x is no longer available"),
+    (400, "invalid_request", "This model is not available with tools"),
+])
+@respx.mock
+async def test_other_model_errors_are_not_retried(client, auth, status, code, message):
+    route = respx.post(UPSTREAM).mock(return_value=error(status, code, message))
+    r = await client.post("/v1/chat/completions", json=BODY, headers=auth)
+    assert r.status_code == (400 if status == 400 else 502)
+    assert route.call_count == 1
