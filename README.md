@@ -124,6 +124,8 @@ frontend/           Vite + React + TypeScript console
 5. Every attempt, failed or not, is one row in `request_logs` with key, alias,
    deployment, tokens from the upstream `usage` object, cost, latency, status and error.
    Attempts of one request share a `request_id`; the one the client saw has `is_final`.
+   A request the gateway refuses itself (rate limit, budget, unknown model, unknown
+   routing strategy) is also one row, with its status and error but no deployment or cost.
 6. The response carries `X-Gateway-Deployment`, `X-Gateway-Routing` and `X-Request-ID`.
 
 ### Routing strategies
@@ -322,8 +324,8 @@ of outlier `lowest_latency` routing and the upstream timeout are there for.
 - A **second provider** and weighted routing are not implemented. A second
   OpenAI-compatible provider is one entry in `providers` in `app/main.py` plus
   deployments in the catalog.
-- Requests the gateway rejects itself (bad key, unknown model, rate limit, budget) are in
-  the JSON logs and `/metrics`, but not in `request_logs` or on the usage page.
+- Requests without a valid key or with an invalid body are only in the JSON logs and
+  `/metrics`, not in `request_logs`: they are refused before they belong to a key or model.
 - The console does not show or change the routing strategy; its fault panel lists
   deployments in catalog order, while `fast-chat` is tried in latency order.
 - With `lowest_latency`, a deployment that was slow once is only measured again when the
@@ -367,10 +369,38 @@ default is committed), `ADMIN_TOKEN` (optional extra admin token), `METRICS_TOKE
 
 ## How AI tools were used
 
-<!-- Luka: rewrite this in your own words before submitting; only you know your part. -->
+I built this project with Claude (Claude Code). Claude wrote most of the code, the tests
+and this README. My part was to start the work from a plan, run the project on my machine
+with a real KodikRouter key, report what broke and decide what to add.
 
-This project was built with Claude (Claude Code) as a pair programmer. Claude wrote
-most of the code and tests, phase by phase, from a plan we agreed on, and read the
-KodikRouter docs (errors, streaming, catalog) so the gateway matches its real behaviour.
-[Your part: what you decided, reviewed, changed and tested yourself, for example the
-trade-offs above and the checks against real KodikRouter models.]
+**How the work went**
+
+1. Claude read the task and turned it into a ten-phase plan: skeleton, keys, provider,
+   fallback, streaming, usage, tests, console, extras, README. It then built the phases in
+   that order, in small commits.
+2. At first Claude had no access to KodikRouter, so the first version was tested only
+   against mocks and a fake upstream.
+3. I ran it with Docker and sent the first real request from the console. It failed: the
+   catalog used `claude-sonnet-4`, which KodikRouter still lists but no longer serves.
+   Claude then sent a small real request to each model in the catalog, found a second
+   retired one, replaced both and made the gateway fall back in this case.
+4. I asked what was still missing from the task, and we added routing strategies,
+   Prometheus metrics and a load test. The load test showed that the database and HTTP
+   connection limits were too small, and they were raised.
+5. Before submitting, Claude checked the repository against the task again. It found that
+   its own fallback fix also retried some 404s, which the task forbids, and narrowed the
+   rule. It also found that requests rejected by the gateway were missing from the usage
+   log, and they are now recorded.
+
+**What I decided against:** running the load test on real models. Thousands of real
+requests would have spent the KodikRouter credit the company gave me, and I raised that
+cost before we started. Claude suggested a fake upstream instead, and I agreed. It costs
+nothing and measures the gateway itself, not the speed of the models. Real models were
+only checked with a few small requests.
+
+**How it was checked:** pytest with mocked HTTP, ruff and GitHub Actions CI, a start from a
+clean clone, a few real requests (`make smoke`), and my own use of the console, where I
+also looked at the network requests.
+
+The part I can explain best is the main request flow: authentication, limits, routing and
+fallback, the call to KodikRouter, and usage recording.
