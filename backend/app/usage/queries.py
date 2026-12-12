@@ -1,6 +1,8 @@
 """Aggregations for the usage API. Counting rules:
 
-- requests: client requests, i.e. final attempts (is_final = true)
+- requests: client requests, i.e. final attempts (is_final = true), including the
+  ones the gateway rejected itself (attempt = 0, no deployment)
+- attempts: rows with a deployment, so rejected requests are not counted
 - tokens and cost: every attempt, because a failed attempt can still be billed
   (a stream that broke halfway)
 - error rates: every attempt, so a deployment that fails and is then covered
@@ -54,7 +56,7 @@ def _metrics() -> list:
     return [
         func.count(case((RequestLog.is_final, 1))).label("requests"),
         func.count(case((and_(RequestLog.is_final, is_error), 1))).label("errors"),
-        func.count().label("attempts"),
+        func.count(RequestLog.deployment_id).label("attempts"),
         func.coalesce(func.sum(RequestLog.input_tokens), 0).label("input_tokens"),
         func.coalesce(func.sum(RequestLog.output_tokens), 0).label("output_tokens"),
         func.coalesce(func.sum(RequestLog.cost_usd), 0).label("cost_usd"),

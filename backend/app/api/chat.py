@@ -11,6 +11,7 @@ from app.db.session import SessionDep
 from app.routing.catalog import Strategy
 from app.routing.router import RequestContext, Router
 from app.usage.limits import check_rate_limit, reserve_budget, settle, worst_case_cost
+from app.usage.recorder import record_rejection
 
 router = APIRouter()
 
@@ -76,16 +77,20 @@ async def chat_completions(
         payload=body.upstream_payload(),
         stream=body.stream,
         client_wants_usage=bool(body.stream_options and body.stream_options.include_usage),
-        strategy=_strategy_override(request),
     )
 
     # Limits are checked before any upstream call. Order matters: a request rejected
     # by the rate limit must not hold a budget reservation.
-    await check_rate_limit(session, principal.key_id, principal.rpm_limit)
-    deployments = gateway.alias_deployments(ctx.alias)
-    routing = gateway.strategy_for(ctx).value
-    reserved = await reserve_budget(session, principal.key_id, principal.budget_usd,
-                                    worst_case_cost(deployments, ctx.payload))
+    try:
+        ctx.strategy = _strategy_override(request)
+        await check_rate_limit(session, principal.key_id, principal.rpm_limit)
+        deployments = gateway.alias_deployments(ctx.alias)
+        routing = gateway.strategy_for(ctx).value
+        reserved = await reserve_budget(session, principal.key_id, principal.budget_usd,
+                                        worst_case_cost(deployments, ctx.payload))
+    except GatewayError as exc:
+        await record_rejection(ctx.request_id, ctx.api_key_id, ctx.alias, ctx.stream, exc)
+        raise
 
     async def _settle(c: RequestContext) -> None:
         await settle(principal.key_id, reserved, c.cost)

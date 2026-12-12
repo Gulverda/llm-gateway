@@ -76,7 +76,8 @@ class AdminToken(Base):
 
 class RequestLog(Base):
     """One row per upstream attempt. Attempts of one client request share request_id;
-    the attempt that produced the client's response has is_final=True."""
+    the attempt that produced the client's response has is_final=True. A request the
+    gateway rejected before any upstream call is one row with attempt=0."""
 
     __tablename__ = "request_logs"
     __table_args__ = (

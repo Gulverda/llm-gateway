@@ -1,5 +1,6 @@
-"""Writes one request_logs row per upstream attempt, in its own session, so a log
-survives whatever happens to the client's request."""
+"""Writes one request_logs row per upstream attempt, and one per request the gateway
+rejects before calling an upstream. Each row has its own session, so a log survives
+whatever happens to the client's request."""
 
 import logging
 import uuid
@@ -7,6 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from app.core import metrics
+from app.core.errors import GatewayError
 from app.db.models import RequestLog
 from app.db.session import get_sessionmaker
 from app.routing.catalog import Deployment
@@ -62,9 +64,27 @@ async def record(attempt: Attempt) -> None:
         cost_usd=attempt.cost,
         latency_ms=attempt.latency_ms,
     )
+    await _save(row)
+
+
+async def record_rejection(request_id: str, api_key_id: uuid.UUID | None, alias: str,
+                           stream: bool, exc: GatewayError) -> None:
+    """Log a request refused by the gateway itself (rate limit, budget, unknown model).
+
+    No upstream was called: attempt is 0, there is no deployment, and it costs nothing.
+    """
+    await _save(RequestLog(
+        request_id=request_id, api_key_id=api_key_id,
+        model_alias=alias[:200],  # an unknown model name is the client's text
+        attempt=0, is_final=True, stream=stream, status_code=exc.status,
+        error_type=exc.code, error_message=exc.message[:2000],
+    ))
+
+
+async def _save(row: RequestLog) -> None:
     try:
         async with get_sessionmaker()() as session:
             session.add(row)
             await session.commit()
     except Exception:  # never fail a client request because logging failed
-        log.exception("failed to record usage for request %s", attempt.request_id)
+        log.exception("failed to record usage for request %s", row.request_id)
